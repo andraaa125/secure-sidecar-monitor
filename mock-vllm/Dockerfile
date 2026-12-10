@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN groupadd --system appgroup && \
     useradd --system --gid appgroup appuser
 
-COPY main.py models.py metrics.py ./
+COPY main.py models.py metrics.py failure_simulator.py ./
 
 USER appuser
 
