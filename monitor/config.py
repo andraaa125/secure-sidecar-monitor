@@ -3,8 +3,11 @@ import math
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from alert_types import ServiceId
+
 
 def read_positive_number(name: str, default: str) -> float:
+
     value = float(os.getenv(name, default))
 
     if not math.isfinite(value) or value <= 0:
@@ -22,6 +25,7 @@ class MonitorConfig:
 
     @classmethod
     def from_env(cls):
+
         base_url = os.getenv(
             "VLLM_BASE_URL",
             "http://mock-vllm:8000"
@@ -39,11 +43,15 @@ class MonitorConfig:
         ):
             raise ValueError("Invalid VLLM_BASE_URL configuration.")
 
-        return cls(
-            service_id=os.getenv(
+        service_id = ServiceId(
+            os.getenv(
                 "MONITORED_SERVICE_ID",
                 "mock-vllm"
-            ),
+            )
+        )
+
+        return cls(
+            service_id=service_id.value,
             base_url=base_url,
             interval_seconds=read_positive_number(
                 "MONITOR_INTERVAL_SECONDS", "5"

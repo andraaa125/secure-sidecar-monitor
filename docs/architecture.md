@@ -338,3 +338,30 @@ The structure may be adjusted during implementation.
 - Docker API access introduces additional security risks.
 - Pending alerts may be lost if the monitor stops.
 - Production readiness is outside the project scope.
+
+## Structured Alert Schema
+
+The monitor generates alerts using a fixed JSON schema.
+
+| Field | Type | Constraint |
+|---|---|---|
+| schema_version | String | Must be 1.0 |
+| alert_id | UUID | Version 4 |
+| timestamp | Datetime | UTC |
+| service_id | Enum | Approved service identifier |
+| failure_type | Enum | Approved failure classification |
+| severity | Enum | WARNING or CRITICAL |
+| detection_source | Enum | Approved detection source |
+
+All fields are mandatory. Unexpected fields are rejected.
+
+The alert model uses strict Pydantic validation and predefined
+enumerations defined in monitor/alert_types.py.
+
+Raw logs, prompts, model outputs, stack traces, credentials
+and arbitrary error messages are not included in alerts.
+
+The current approved service identifier is mock-vllm.
+
+Alerts are currently generated locally. Authenticated HTTPS
+delivery will be implemented in the next development phase.

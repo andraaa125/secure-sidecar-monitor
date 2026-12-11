@@ -1,22 +1,12 @@
 from dataclasses import dataclass
-from enum import Enum
 
 from health_monitor import HealthCheckResult, HealthStatus
 
-
-class FailureType(str, Enum):
-    SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
-    SERVICE_UNRESPONSIVE = "SERVICE_UNRESPONSIVE"
-    SERVICE_UNREACHABLE = "SERVICE_UNREACHABLE"
-
-
-class Severity(str, Enum):
-    WARNING = "WARNING"
-    CRITICAL = "CRITICAL"
-
-
-class DetectionSource(str, Enum):
-    HTTP_HEALTH_CHECK = "HTTP_HEALTH_CHECK"
+from alert_types import (
+    FailureType,
+    Severity,
+    DetectionSource,
+)
 
 
 @dataclass(frozen=True)
