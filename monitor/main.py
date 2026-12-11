@@ -6,6 +6,7 @@ from threading import Event
 import httpx
 
 from config import MonitorConfig
+from health_monitor import HealthMonitor, HealthStatus
 
 
 logging.basicConfig(
@@ -15,7 +16,6 @@ logging.basicConfig(
 
 logger = logging.getLogger("sidecar-monitor")
 
-# Avoid unnecessary HTTP request details in application logs.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
@@ -25,18 +25,36 @@ class SidecarMonitor:
         self.config = config
         self.stop_event = Event()
 
+        self.health_monitor = HealthMonitor(
+            config.base_url
+        )
+
     def stop(self):
         self.stop_event.set()
 
     def monitor_once(self, client: httpx.Client):
-        response = client.get(
-            f"{self.config.base_url}/health"
-        )
 
-        logger.info(
-            "Health endpoint returned HTTP %s",
-            response.status_code
-        )
+        result = self.health_monitor.check(client)
+
+        if result.status == HealthStatus.HEALTHY:
+            logger.info(
+                "Health status: %s | HTTP %s",
+                result.status.value,
+                result.status_code
+            )
+
+        elif result.status == HealthStatus.UNHEALTHY:
+            logger.warning(
+                "Health status: %s | HTTP %s",
+                result.status.value,
+                result.status_code
+            )
+
+        else:
+            logger.warning(
+                "Health status: %s",
+                result.status.value
+            )
 
     def run(self):
         logger.info("Sidecar monitor started.")
@@ -63,16 +81,6 @@ class SidecarMonitor:
                 try:
                     self.monitor_once(client)
 
-                except httpx.TimeoutException:
-                    logger.warning(
-                        "Monitoring request timed out."
-                    )
-
-                except httpx.RequestError:
-                    logger.warning(
-                        "Unable to reach the monitored service."
-                    )
-
                 except Exception:
                     logger.error(
                         "Unexpected monitoring error."
@@ -91,6 +99,7 @@ class SidecarMonitor:
 
 
 def main():
+
     try:
         config = MonitorConfig.from_env()
 
