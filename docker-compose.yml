@@ -1,0 +1,55 @@
+services:
+  mock-vllm:
+    build:
+      context: ./mock-vllm
+      dockerfile: Dockerfile
+
+    image: mock-vllm:1.2.0
+    container_name: mock-vllm
+
+    ports:
+      - "127.0.0.1:8000:8000"
+
+    networks:
+      - monitoring-network
+
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+  monitor:
+    build:
+      context: ./monitor
+      dockerfile: Dockerfile
+
+    image: sidecar-monitor:0.1.0
+    container_name: sidecar-monitor
+
+    environment:
+      VLLM_BASE_URL: http://mock-vllm:8000
+
+    depends_on:
+      - mock-vllm
+
+    networks:
+      - monitoring-network
+
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+networks:
+  monitoring-network:
+    driver: bridge
