@@ -7,6 +7,8 @@ import httpx
 
 from config import MonitorConfig
 from health_monitor import HealthMonitor, HealthStatus
+from failure_detector import FailureDetector
+from alert_model import Alert
 
 
 logging.basicConfig(
@@ -29,12 +31,16 @@ class SidecarMonitor:
             config.base_url
         )
 
+        self.failure_detector = FailureDetector()
+
     def stop(self):
         self.stop_event.set()
 
     def monitor_once(self, client: httpx.Client):
 
         result = self.health_monitor.check(client)
+
+        previous_failure = self.failure_detector.active_failure
 
         if result.status == HealthStatus.HEALTHY:
             logger.info(
@@ -54,6 +60,34 @@ class SidecarMonitor:
             logger.warning(
                 "Health status: %s",
                 result.status.value
+            )
+
+        # Classify the observed health status.
+        failure = self.failure_detector.detect(result)
+
+        # Report recovery from an active failure.
+        if (
+            previous_failure is not None
+            and result.status == HealthStatus.HEALTHY
+        ):
+            logger.info("Service recovered.")
+
+        # Generate an alert for a new failure.
+        if failure is not None:
+
+            alert = Alert.from_failure(
+                service_id=self.config.service_id,
+                failure=failure
+            )
+
+            logger.warning(
+                "Failure detected: %s",
+                failure.failure_type.value
+            )
+
+            logger.info(
+                "Structured alert: %s",
+                alert.to_json()
             )
 
     def run(self):

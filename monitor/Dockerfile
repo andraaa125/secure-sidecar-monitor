@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN groupadd --system appgroup && \
     useradd --system --gid appgroup appuser
 
-COPY main.py config.py health_monitor.py ./
+COPY main.py config.py health_monitor.py failure_detector.py alert_model.py ./
 
 USER appuser
 
