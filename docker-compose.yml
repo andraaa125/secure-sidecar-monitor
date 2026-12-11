@@ -32,7 +32,10 @@ services:
     container_name: sidecar-monitor
 
     environment:
+      MONITORED_SERVICE_ID: mock-vllm
       VLLM_BASE_URL: http://mock-vllm:8000
+      MONITOR_INTERVAL_SECONDS: "5"
+      HTTP_TIMEOUT_SECONDS: "3"
 
     depends_on:
       - mock-vllm

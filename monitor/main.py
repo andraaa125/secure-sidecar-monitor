@@ -1,8 +1,11 @@
-import os
-import time
 import logging
+import signal
+import time
+from threading import Event
 
 import httpx
+
+from config import MonitorConfig
 
 
 logging.basicConfig(
@@ -12,37 +15,101 @@ logging.basicConfig(
 
 logger = logging.getLogger("sidecar-monitor")
 
-VLLM_BASE_URL = os.getenv(
-    "VLLM_BASE_URL",
-    "http://mock-vllm:8000"
-)
+# Avoid unnecessary HTTP request details in application logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
-MONITOR_INTERVAL = 5
-HTTP_TIMEOUT = 3
+
+class SidecarMonitor:
+
+    def __init__(self, config: MonitorConfig):
+        self.config = config
+        self.stop_event = Event()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def monitor_once(self, client: httpx.Client):
+        response = client.get(
+            f"{self.config.base_url}/health"
+        )
+
+        logger.info(
+            "Health endpoint returned HTTP %s",
+            response.status_code
+        )
+
+    def run(self):
+        logger.info("Sidecar monitor started.")
+
+        logger.info(
+            "Monitoring interval: %s seconds",
+            self.config.interval_seconds
+        )
+
+        logger.info(
+            "HTTP timeout: %s seconds",
+            self.config.timeout_seconds
+        )
+
+        with httpx.Client(
+            timeout=self.config.timeout_seconds,
+            follow_redirects=False,
+            trust_env=False
+        ) as client:
+
+            while not self.stop_event.is_set():
+                started_at = time.monotonic()
+
+                try:
+                    self.monitor_once(client)
+
+                except httpx.TimeoutException:
+                    logger.warning(
+                        "Monitoring request timed out."
+                    )
+
+                except httpx.RequestError:
+                    logger.warning(
+                        "Unable to reach the monitored service."
+                    )
+
+                except Exception:
+                    logger.error(
+                        "Unexpected monitoring error."
+                    )
+
+                elapsed = time.monotonic() - started_at
+
+                remaining = max(
+                    0,
+                    self.config.interval_seconds - elapsed
+                )
+
+                self.stop_event.wait(remaining)
+
+        logger.info("Sidecar monitor stopped.")
 
 
 def main():
-    logger.info("Sidecar monitor started.")
+    try:
+        config = MonitorConfig.from_env()
 
-    with httpx.Client(timeout=HTTP_TIMEOUT) as client:
-        while True:
-            try:
-                response = client.get(
-                    f"{VLLM_BASE_URL}/health"
-                )
+    except ValueError:
+        logger.error("Invalid monitor configuration.")
+        return 1
 
-                logger.info(
-                    "Health endpoint returned HTTP %s",
-                    response.status_code
-                )
+    monitor = SidecarMonitor(config)
 
-            except httpx.RequestError:
-                logger.warning(
-                    "Unable to reach the monitored service."
-                )
+    def handle_shutdown(signum, frame):
+        monitor.stop()
 
-            time.sleep(MONITOR_INTERVAL)
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    signal.signal(signal.SIGINT, handle_shutdown)
+
+    monitor.run()
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
