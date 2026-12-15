@@ -111,3 +111,48 @@ All 80 automated tests passed successfully.
 The initial implementation satisfies the tested
 functional and alert validation requirements and
 provides a verified foundation for further development.
+
+## Sprint 2 - Docker API Security Testing
+
+**Test date:** 15 December 2026
+
+### Test results
+
+| Test suite | Passed | Failed |
+|---|---:|---:|
+| Initial Docker API security tests | 66 | 0 |
+| Additional security tests | 4 | 0 |
+| Sprint 1 regression tests | 80 | 0 |
+| Total | 150 | 0 |
+
+Full regression execution time: 198.91 seconds.
+
+### Verified security controls
+
+- Restricted Docker API operations.
+- Authorized container access.
+- Rejection of unauthorized HTTP methods.
+- Rejection of container modification operations.
+- Rejection of unrelated container access.
+- Rejection of query parameter manipulation.
+- Filtering of real Docker lifecycle events.
+- Docker socket isolation from the monitor.
+- Internal network separation.
+- No published proxy ports.
+- Read-only proxy filesystem.
+- Restricted Linux capabilities.
+- Container resource limits.
+
+### Known limitations
+
+- The proxy retains privileged access to the Docker socket.
+- A read-only socket mount does not enforce read-only Docker API operations.
+- Internal network isolation does not provide application-level authentication.
+- Docker events are collected within a limited historical window.
+- Log response size was verified under the tested conditions, not under extreme workloads.
+- Docker API interruption and recovery require further testing.
+
+### Warnings
+
+One existing Starlette/AnyIO deprecation warning was reported.
+No test failures were observed.

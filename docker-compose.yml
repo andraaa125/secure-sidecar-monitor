@@ -36,12 +36,15 @@ services:
       VLLM_BASE_URL: http://mock-vllm:8000
       MONITOR_INTERVAL_SECONDS: "5"
       HTTP_TIMEOUT_SECONDS: "3"
+      DOCKER_PROXY_URL: http://docker-api-proxy:8080
 
     depends_on:
       - mock-vllm
+      - docker-api-proxy
 
     networks:
       - monitoring-network
+      - docker-api-network
 
     mem_limit: 128m
     memswap_limit: 128m
@@ -53,6 +56,42 @@ services:
     cap_drop:
       - ALL
 
+  docker-api-proxy:
+    build:
+      context: ./docker-api-proxy
+      dockerfile: Dockerfile
+
+    image: docker-api-proxy:1.0.0
+    container_name: docker-api-proxy
+
+    environment:
+      MONITORED_CONTAINER_NAME: mock-vllm
+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+    networks:
+      - docker-api-network
+
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:size=16m
+
 networks:
   monitoring-network:
     driver: bridge
+
+  docker-api-network:
+    driver: bridge
+    internal: true
