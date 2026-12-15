@@ -77,3 +77,64 @@ def test_invalid_configuration(
 
     with pytest.raises(ValueError):
         MonitorConfig.from_env()
+
+def test_default_docker_proxy_configuration(monkeypatch):
+
+    monkeypatch.delenv(
+        "DOCKER_PROXY_URL", raising=False
+    )
+
+    monkeypatch.delenv(
+        "DOCKER_TIMEOUT_SECONDS", raising=False
+    )
+
+    config = MonitorConfig.from_env()
+
+    assert config.docker_proxy_url == (
+        "http://docker-api-proxy:8080"
+    )
+
+    assert config.docker_timeout_seconds == 6.0
+
+
+def test_custom_docker_timeout(monkeypatch):
+
+    monkeypatch.setenv(
+        "DOCKER_TIMEOUT_SECONDS", "8"
+    )
+
+    config = MonitorConfig.from_env()
+
+    assert config.docker_timeout_seconds == 8.0
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["0", "-1", "nan", "inf", "invalid"]
+)
+def test_invalid_docker_timeout(monkeypatch, value):
+
+    monkeypatch.setenv(
+        "DOCKER_TIMEOUT_SECONDS", value
+    )
+
+    with pytest.raises(ValueError):
+        MonitorConfig.from_env()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://mock-vllm:8000",
+        "http://localhost:8080",
+        "https://example.com",
+        "http://docker-api-proxy:8080/state",
+        "http://docker-api-proxy:8080?container=other"
+    ]
+)
+def test_unauthorized_docker_proxy_url(monkeypatch, url):
+
+    monkeypatch.setenv("DOCKER_PROXY_URL", url)
+
+    with pytest.raises(ValueError):
+        MonitorConfig.from_env()

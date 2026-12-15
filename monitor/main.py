@@ -1,7 +1,8 @@
 import logging
 import signal
 import time
-from threading import Event
+
+from threading import Event, Thread
 
 import httpx
 
@@ -9,6 +10,9 @@ from config import MonitorConfig
 from health_monitor import HealthMonitor, HealthStatus
 from failure_detector import FailureDetector
 from alert_model import Alert
+
+from docker_monitor import DockerMonitor
+from docker_models import DockerStatus
 
 
 logging.basicConfig(
@@ -24,6 +28,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 class SidecarMonitor:
 
     def __init__(self, config: MonitorConfig):
+
         self.config = config
         self.stop_event = Event()
 
@@ -33,6 +38,16 @@ class SidecarMonitor:
 
         self.failure_detector = FailureDetector()
 
+        self.docker_monitor = DockerMonitor(
+            config.docker_proxy_url
+        )
+
+        self.latest_lifecycle = None
+
+        self.previous_state_status = None
+        self.previous_events_status = None
+        self.previous_container_state = None
+
     def stop(self):
         self.stop_event.set()
 
@@ -40,9 +55,12 @@ class SidecarMonitor:
 
         result = self.health_monitor.check(client)
 
-        previous_failure = self.failure_detector.active_failure
+        previous_failure = (
+            self.failure_detector.active_failure
+        )
 
         if result.status == HealthStatus.HEALTHY:
+
             logger.info(
                 "Health status: %s | HTTP %s",
                 result.status.value,
@@ -50,6 +68,7 @@ class SidecarMonitor:
             )
 
         elif result.status == HealthStatus.UNHEALTHY:
+
             logger.warning(
                 "Health status: %s | HTTP %s",
                 result.status.value,
@@ -57,22 +76,20 @@ class SidecarMonitor:
             )
 
         else:
+
             logger.warning(
                 "Health status: %s",
                 result.status.value
             )
 
-        # Classify the observed health status.
         failure = self.failure_detector.detect(result)
 
-        # Report recovery from an active failure.
         if (
             previous_failure is not None
             and result.status == HealthStatus.HEALTHY
         ):
             logger.info("Service recovered.")
 
-        # Generate an alert for a new failure.
         if failure is not None:
 
             alert = Alert.from_failure(
@@ -90,7 +107,132 @@ class SidecarMonitor:
                 alert.to_json()
             )
 
+    def monitor_docker_once(
+        self,
+        client: httpx.Client
+    ):
+
+        result = self.docker_monitor.collect(client)
+
+        self.latest_lifecycle = result
+
+        if (
+            result.state_status
+            != self.previous_state_status
+        ):
+
+            if result.state_status == DockerStatus.AVAILABLE:
+
+                logger.info(
+                    "Docker state API: AVAILABLE"
+                )
+
+            else:
+
+                logger.warning(
+                    "Docker state API: %s",
+                    result.state_status.value
+                )
+
+            self.previous_state_status = (
+                result.state_status
+            )
+
+        if (
+            result.events_status
+            != self.previous_events_status
+        ):
+
+            if result.events_status == DockerStatus.AVAILABLE:
+
+                logger.info(
+                    "Docker events API: AVAILABLE"
+                )
+
+            else:
+
+                logger.warning(
+                    "Docker events API: %s",
+                    result.events_status.value
+                )
+
+            self.previous_events_status = (
+                result.events_status
+            )
+
+        state = result.state
+
+        if state is not None:
+
+            if state != self.previous_container_state:
+
+                logger.info(
+                    "Container state: %s | "
+                    "Running: %s | "
+                    "Exit code: %s | "
+                    "OOM killed: %s | "
+                    "Restart count: %s",
+                    state.status.value,
+                    state.running,
+                    state.exit_code,
+                    state.oom_killed,
+                    state.restart_count
+                )
+
+                self.previous_container_state = state
+
+        else:
+
+            self.previous_container_state = None
+
+        for event in result.events:
+
+            logger.info(
+                "Docker lifecycle event: %s | "
+                "Container ID: %s",
+                event.action.value,
+                event.container_id[:12]
+            )
+
+    def run_docker_monitoring(self):
+
+        logger.info(
+            "Docker lifecycle monitoring started."
+        )
+
+        with httpx.Client(
+            timeout=self.config.docker_timeout_seconds,
+            follow_redirects=False,
+            trust_env=False
+        ) as client:
+
+            while not self.stop_event.is_set():
+
+                started_at = time.monotonic()
+
+                try:
+                    self.monitor_docker_once(client)
+
+                except Exception:
+                    logger.error(
+                        "Unexpected Docker monitoring error."
+                    )
+
+                elapsed = time.monotonic() - started_at
+
+                remaining = max(
+                    0,
+                    self.config.interval_seconds - elapsed
+                )
+
+                self.stop_event.wait(remaining)
+
+        logger.info(
+            "Docker lifecycle monitoring stopped."
+        )
+
     def run(self):
+
         logger.info("Sidecar monitor started.")
 
         logger.info(
@@ -103,31 +245,64 @@ class SidecarMonitor:
             self.config.timeout_seconds
         )
 
-        with httpx.Client(
-            timeout=self.config.timeout_seconds,
-            follow_redirects=False,
-            trust_env=False
-        ) as client:
+        logger.info(
+            "Docker timeout: %s seconds",
+            self.config.docker_timeout_seconds
+        )
 
-            while not self.stop_event.is_set():
-                started_at = time.monotonic()
+        docker_thread = Thread(
+            target=self.run_docker_monitoring,
+            name="docker-monitoring",
+            daemon=True
+        )
 
-                try:
-                    self.monitor_once(client)
+        docker_thread.start()
 
-                except Exception:
-                    logger.error(
-                        "Unexpected monitoring error."
+        try:
+
+            with httpx.Client(
+                timeout=self.config.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False
+            ) as client:
+
+                while not self.stop_event.is_set():
+
+                    started_at = time.monotonic()
+
+                    try:
+                        self.monitor_once(client)
+
+                    except Exception:
+                        logger.error(
+                            "Unexpected monitoring error."
+                        )
+
+                    elapsed = time.monotonic() - started_at
+
+                    remaining = max(
+                        0,
+                        self.config.interval_seconds - elapsed
                     )
 
-                elapsed = time.monotonic() - started_at
+                    self.stop_event.wait(remaining)
 
-                remaining = max(
-                    0,
-                    self.config.interval_seconds - elapsed
+        finally:
+
+            self.stop_event.set()
+
+            docker_thread.join(
+                timeout=(
+                    self.config.docker_timeout_seconds * 2
+                    + 1
                 )
+            )
 
-                self.stop_event.wait(remaining)
+            if docker_thread.is_alive():
+
+                logger.warning(
+                    "Docker monitoring shutdown timed out."
+                )
 
         logger.info("Sidecar monitor stopped.")
 

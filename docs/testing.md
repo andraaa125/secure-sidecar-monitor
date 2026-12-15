@@ -156,3 +156,95 @@ Full regression execution time: 198.91 seconds.
 
 One existing Starlette/AnyIO deprecation warning was reported.
 No test failures were observed.
+
+## Sprint 2 - Container Lifecycle Monitoring Testing
+
+**Test date:** 15 December 2026
+
+### Testing objective
+
+Verify that the sidecar monitor automatically collects container state information and Docker lifecycle events through the restricted Docker API proxy, while maintaining independent HTTP health monitoring.
+
+### Manual functional testing
+
+| Test scenario | Expected result | Result |
+|---|---|---|
+| Container stop | Detect exited state and termination events | Passed |
+| Container start | Detect running state and service recovery | Passed |
+| Container restart | Collect restart-related lifecycle events | Passed |
+| Docker API proxy interruption | Handle connection failures without interrupting HTTP monitoring | Passed |
+| Docker API proxy recovery | Automatically resume lifecycle monitoring | Passed |
+
+### Automated testing
+
+| Test category | Tests executed | Passed | Failed |
+|---|---:|---:|---:|
+| Docker monitor unit tests | 45 | 45 | 0 |
+| Configuration unit tests | 27 | 27 | 0 |
+| Container lifecycle integration tests | 5 | 5 | 0 |
+| Total | 77 | 77 | 0 |
+
+Execution time: 144.12 seconds.
+
+The configuration test category includes 15 previously implemented tests and 12 new tests.
+
+A total of 62 new automated tests were introduced during this development task.
+
+### Verified functionality
+
+- Automatic container state and lifecycle event collection.
+- Validation of the authorized container identity.
+- Collection of container status, exit code, OOM state and restart information.
+- Strict validation of Docker API responses.
+- Rejection of unauthorized Docker proxy URLs.
+- Handling of HTTP errors, connection failures and timeouts.
+- Independent handling of container state and event endpoint availability.
+- Chronological ordering and deduplication of lifecycle events.
+- Bounded response size and event history.
+- Filtering of unrelated container events.
+- Continued HTTP monitoring during Docker API proxy interruptions.
+- Automatic recovery without restarting the sidecar monitor.
+
+### Regression testing
+
+Command:
+
+```powershell
+python -m pytest -v -x
+```
+
+| Metric | Result |
+|---|---:|
+| Total tests | 212 |
+| Passed | 212 |
+| Failed | 0 |
+| Warnings | 1 |
+| Pass rate | 100% |
+| Execution time | 339.46 seconds |
+
+All previously implemented tests passed alongside the newly introduced lifecycle monitoring tests.
+
+The existing Starlette/AnyIO deprecation warning remains present.
+
+### Observations
+
+A controlled container stop produced `kill`, `stop` and `die` events with an exit code of 0. Therefore, a `kill` event alone is insufficient evidence of an unexpected service crash.
+
+A manual container restart produced an explicit `restart` event while the Docker restart counter remained unchanged. Restart detection must therefore consider lifecycle events and container state information rather than relying exclusively on the restart counter.
+
+HTTP health monitoring continued independently during the Docker API proxy interruption. Docker lifecycle monitoring resumed automatically after the proxy became available.
+
+### Limitations
+
+- OOM state collection was verified using simulated API responses. Actual container OOM detection will be tested separately.
+- Docker API interruption testing was performed by stopping the proxy rather than shutting down the Docker Engine.
+- Event deduplication uses bounded in-memory storage and does not persist across monitor restarts.
+- Event collection is limited by the proxy's historical event window and maximum event count.
+- Container recreation event processing was verified using simulated responses. Actual container recreation will be tested during restart detection development.
+- Failure classification based on Docker lifecycle information is not yet implemented.
+
+### Conclusion
+
+All functional, automated and regression tests passed. The sidecar successfully collects validated Docker lifecycle information independently of HTTP health monitoring.
+
+The collected operational information provides the foundation for subsequent service crash, container restart and OOM detection functionality.
