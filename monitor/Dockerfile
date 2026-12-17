@@ -15,7 +15,8 @@ RUN groupadd --system appgroup && \
 COPY main.py config.py health_monitor.py \
      failure_detector.py alert_model.py \
      alert_types.py docker_monitor.py \
-     docker_models.py crash_detector.py ./
+     docker_models.py crash_detector.py \
+     restart_detector.py ./
 
 USER appuser
 

@@ -14,6 +14,7 @@ from alert_model import Alert
 from docker_monitor import DockerMonitor
 from docker_models import DockerStatus
 from crash_detector import CrashDetector
+from restart_detector import RestartDetector
 
 
 logging.basicConfig(
@@ -44,6 +45,10 @@ class SidecarMonitor:
         )
 
         self.crash_detector = CrashDetector(
+            settlement_seconds=10.0
+        )
+
+        self.restart_detector = RestartDetector(
             settlement_seconds=10.0
         )
 
@@ -93,6 +98,7 @@ class SidecarMonitor:
             previous_failure is not None
             and result.status == HealthStatus.HEALTHY
         ):
+
             logger.info("Service recovered.")
 
         if failure is not None:
@@ -213,7 +219,6 @@ class SidecarMonitor:
                 termination.exit_code
             )
 
-            # Only confirmed crashes produce crash alerts.
             if termination.failure is None:
                 continue
 
@@ -225,6 +230,33 @@ class SidecarMonitor:
             logger.warning(
                 "Failure detected: %s",
                 termination.failure.failure_type.value
+            )
+
+            logger.info(
+                "Structured alert: %s",
+                alert.to_json()
+            )
+
+        # Evaluate container restart and recreation evidence.
+        lifecycle_changes = self.restart_detector.detect(
+            result
+        )
+
+        for change in lifecycle_changes:
+
+            logger.warning(
+                "Container lifecycle change: %s",
+                change.classification.value
+            )
+
+            alert = Alert.from_failure(
+                service_id=self.config.service_id,
+                failure=change.failure
+            )
+
+            logger.warning(
+                "Failure detected: %s",
+                change.failure.failure_type.value
             )
 
             logger.info(
@@ -249,9 +281,11 @@ class SidecarMonitor:
                 started_at = time.monotonic()
 
                 try:
+
                     self.monitor_docker_once(client)
 
                 except Exception:
+
                     logger.error(
                         "Unexpected Docker monitoring error."
                     )
@@ -309,9 +343,11 @@ class SidecarMonitor:
                     started_at = time.monotonic()
 
                     try:
+
                         self.monitor_once(client)
 
                     except Exception:
+
                         logger.error(
                             "Unexpected monitoring error."
                         )
@@ -348,9 +384,11 @@ class SidecarMonitor:
 def main():
 
     try:
+
         config = MonitorConfig.from_env()
 
     except ValueError:
+
         logger.error("Invalid monitor configuration.")
         return 1
 
