@@ -5,6 +5,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from docker_models import (
     ContainerState,
+    ContainerLogs,
     DockerEvent,
     DockerStatus,
     LifecycleResult
@@ -16,8 +17,10 @@ class DockerMonitor:
     MAX_RESPONSE_BYTES = 131072
     MAX_EVENTS = 200
     MAX_TRACKED_EVENTS = 4096
+    MAX_LOG_BYTES = 65536
 
     def __init__(self, base_url: str):
+
         self.base_url = base_url.rstrip("/")
 
         self.event_adapter = TypeAdapter(
@@ -33,6 +36,7 @@ class DockerMonitor:
     ) -> tuple[DockerStatus, bytes | None]:
 
         try:
+
             with client.stream(
                 "GET",
                 f"{self.base_url}{path}"
@@ -52,6 +56,7 @@ class DockerMonitor:
                         len(content) + len(chunk)
                         > self.MAX_RESPONSE_BYTES
                     ):
+
                         return (
                             DockerStatus.INVALID_RESPONSE,
                             None
@@ -81,6 +86,7 @@ class DockerMonitor:
             return status, None
 
         try:
+
             state = ContainerState.model_validate_json(
                 content
             )
@@ -104,6 +110,7 @@ class DockerMonitor:
             return status, ()
 
         try:
+
             events = self.event_adapter.validate_json(
                 content
             )
@@ -139,11 +146,48 @@ class DockerMonitor:
                 len(self.seen_events)
                 > self.MAX_TRACKED_EVENTS
             ):
+
                 self.seen_events.popitem(last=False)
 
         return (
             DockerStatus.AVAILABLE,
             tuple(new_events)
+        )
+
+    def get_logs(
+        self,
+        client: httpx.Client
+    ) -> tuple[DockerStatus, ContainerLogs | None]:
+
+        status, content = self._request(
+            client,
+            "/logs"
+        )
+
+        if status != DockerStatus.AVAILABLE:
+            return status, None
+
+        try:
+
+            container_logs = (
+                ContainerLogs.model_validate_json(
+                    content
+                )
+            )
+
+        except ValidationError:
+            return DockerStatus.INVALID_RESPONSE, None
+
+        if (
+            len(container_logs.logs.encode("utf-8"))
+            > self.MAX_LOG_BYTES
+        ):
+
+            return DockerStatus.INVALID_RESPONSE, None
+
+        return (
+            DockerStatus.AVAILABLE,
+            container_logs
         )
 
     def collect(

@@ -1,0 +1,4 @@
+services:
+  monitor:
+    environment:
+      ENABLE_SIMULATED_HOST_OOM: "true"

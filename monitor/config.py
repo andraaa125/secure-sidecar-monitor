@@ -18,6 +18,22 @@ def read_positive_number(name: str, default: str) -> float:
     return value
 
 
+def read_boolean(name: str, default: str) -> bool:
+
+    value = os.getenv(
+        name,
+        default
+    ).strip().lower()
+
+    if value not in {"true", "false"}:
+
+        raise ValueError(
+            f"{name} must be true or false."
+        )
+
+    return value == "true"
+
+
 def read_base_url(name: str, default: str) -> str:
 
     base_url = os.getenv(name, default).rstrip("/")
@@ -32,6 +48,7 @@ def read_base_url(name: str, default: str) -> str:
         or parsed_url.query
         or parsed_url.fragment
     ):
+
         raise ValueError(
             f"Invalid {name} configuration."
         )
@@ -53,6 +70,8 @@ class MonitorConfig:
 
     docker_timeout_seconds: float = 6.0
 
+    simulated_host_oom_enabled: bool = False
+
     @classmethod
     def from_env(cls):
 
@@ -69,6 +88,7 @@ class MonitorConfig:
         if docker_proxy_url != (
             "http://docker-api-proxy:8080"
         ):
+
             raise ValueError(
                 "Unauthorized Docker proxy URL."
             )
@@ -81,6 +101,7 @@ class MonitorConfig:
         )
 
         return cls(
+
             service_id=service_id.value,
 
             base_url=base_url,
@@ -97,5 +118,11 @@ class MonitorConfig:
 
             docker_timeout_seconds=read_positive_number(
                 "DOCKER_TIMEOUT_SECONDS", "6"
+            ),
+
+            simulated_host_oom_enabled=read_boolean(
+                "ENABLE_SIMULATED_HOST_OOM",
+                "false"
             )
+
         )

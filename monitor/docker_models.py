@@ -86,6 +86,24 @@ class DockerEvent(BaseModel):
     )
 
 
+class ContainerLogs(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        strict=True,
+        hide_input_in_errors=True
+    )
+
+    container_id: str = Field(
+        pattern=r"^[a-f0-9]{64}$"
+    )
+
+    logs: str = Field(
+        max_length=65536
+    )
+
+
 class LifecycleResult(BaseModel):
 
     model_config = ConfigDict(

@@ -8,13 +8,14 @@ import httpx
 
 from config import MonitorConfig
 from health_monitor import HealthMonitor, HealthStatus
-from failure_detector import FailureDetector
+from failure_detector import FailureDetector, FailureEvent
 from alert_model import Alert
 
 from docker_monitor import DockerMonitor
 from docker_models import DockerStatus
 from crash_detector import CrashDetector
 from restart_detector import RestartDetector
+from oom_detector import OOMDetector
 
 
 logging.basicConfig(
@@ -52,14 +53,41 @@ class SidecarMonitor:
             settlement_seconds=10.0
         )
 
+        self.oom_detector = OOMDetector(
+            settlement_seconds=10.0,
+            enable_simulated_host_oom=(
+                config.simulated_host_oom_enabled
+            )
+        )
+
         self.latest_lifecycle = None
 
         self.previous_state_status = None
         self.previous_events_status = None
+        self.previous_logs_status = None
+
         self.previous_container_state = None
 
     def stop(self):
+
         self.stop_event.set()
+
+    def emit_alert(self, failure: FailureEvent):
+
+        alert = Alert.from_failure(
+            service_id=self.config.service_id,
+            failure=failure
+        )
+
+        logger.warning(
+            "Failure detected: %s",
+            failure.failure_type.value
+        )
+
+        logger.info(
+            "Structured alert: %s",
+            alert.to_json()
+        )
 
     def monitor_once(self, client: httpx.Client):
 
@@ -103,20 +131,7 @@ class SidecarMonitor:
 
         if failure is not None:
 
-            alert = Alert.from_failure(
-                service_id=self.config.service_id,
-                failure=failure
-            )
-
-            logger.warning(
-                "Failure detected: %s",
-                failure.failure_type.value
-            )
-
-            logger.info(
-                "Structured alert: %s",
-                alert.to_json()
-            )
+            self.emit_alert(failure)
 
     def monitor_docker_once(
         self,
@@ -205,6 +220,15 @@ class SidecarMonitor:
                 event.container_id[:12]
             )
 
+        # Detect container OOM events.
+        oom_failures = self.oom_detector.detect_container(
+            result
+        )
+
+        for failure in oom_failures:
+
+            self.emit_alert(failure)
+
         # Evaluate container termination evidence.
         terminations = self.crash_detector.detect(
             result
@@ -219,25 +243,13 @@ class SidecarMonitor:
                 termination.exit_code
             )
 
-            if termination.failure is None:
-                continue
+            if termination.failure is not None:
 
-            alert = Alert.from_failure(
-                service_id=self.config.service_id,
-                failure=termination.failure
-            )
+                self.emit_alert(
+                    termination.failure
+                )
 
-            logger.warning(
-                "Failure detected: %s",
-                termination.failure.failure_type.value
-            )
-
-            logger.info(
-                "Structured alert: %s",
-                alert.to_json()
-            )
-
-        # Evaluate container restart and recreation evidence.
+        # Detect restart and recreation events.
         lifecycle_changes = self.restart_detector.detect(
             result
         )
@@ -249,20 +261,54 @@ class SidecarMonitor:
                 change.classification.value
             )
 
-            alert = Alert.from_failure(
-                service_id=self.config.service_id,
-                failure=change.failure
-            )
+            self.emit_alert(change.failure)
 
-            logger.warning(
-                "Failure detected: %s",
-                change.failure.failure_type.value
-            )
+        # Read logs only when host OOM simulation is enabled.
+        if self.config.simulated_host_oom_enabled:
 
-            logger.info(
-                "Structured alert: %s",
-                alert.to_json()
-            )
+            self.monitor_logs_once(client)
+
+    def monitor_logs_once(
+        self,
+        client: httpx.Client
+    ):
+
+        status, container_logs = (
+            self.docker_monitor.get_logs(client)
+        )
+
+        if status != self.previous_logs_status:
+
+            if status == DockerStatus.AVAILABLE:
+
+                logger.info(
+                    "Docker logs API: AVAILABLE"
+                )
+
+            else:
+
+                logger.warning(
+                    "Docker logs API: %s",
+                    status.value
+                )
+
+            self.previous_logs_status = status
+
+        if (
+            status != DockerStatus.AVAILABLE
+            or container_logs is None
+        ):
+
+            return
+
+        # Raw logs are processed locally and never included in alerts.
+        host_failures = self.oom_detector.detect_host(
+            container_logs
+        )
+
+        for failure in host_failures:
+
+            self.emit_alert(failure)
 
     def run_docker_monitoring(self):
 
@@ -322,6 +368,15 @@ class SidecarMonitor:
             self.config.docker_timeout_seconds
         )
 
+        logger.info(
+            "Host OOM simulation monitoring: %s",
+            (
+                "ENABLED"
+                if self.config.simulated_host_oom_enabled
+                else "DISABLED"
+            )
+        )
+
         docker_thread = Thread(
             target=self.run_docker_monitoring,
             name="docker-monitoring",
@@ -365,9 +420,16 @@ class SidecarMonitor:
 
             self.stop_event.set()
 
+            request_count = (
+                3
+                if self.config.simulated_host_oom_enabled
+                else 2
+            )
+
             docker_thread.join(
                 timeout=(
-                    self.config.docker_timeout_seconds * 2
+                    self.config.docker_timeout_seconds
+                    * request_count
                     + 1
                 )
             )
@@ -395,6 +457,7 @@ def main():
     monitor = SidecarMonitor(config)
 
     def handle_shutdown(signum, frame):
+
         monitor.stop()
 
     signal.signal(signal.SIGTERM, handle_shutdown)

@@ -1,0 +1,48 @@
+services:
+  mock-vllm:
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+
+    restart: "no"
+
+    command:
+      - python
+      - -c
+      - |
+        import time
+        from pathlib import Path
+
+        memory_limit = Path("/sys/fs/cgroup/memory.max")
+        swap_limit = Path("/sys/fs/cgroup/memory.swap.max")
+
+        if (
+            not memory_limit.is_file()
+            or not swap_limit.is_file()
+        ):
+            raise SystemExit("Test aborted: cgroup limits unavailable.")
+
+        if (
+            memory_limit.read_text().strip() != "67108864"
+            or swap_limit.read_text().strip() != "0"
+        ):
+            raise SystemExit("Test aborted: unsafe memory configuration.")
+
+        print("Verified: 64 MiB memory limit and no swap.", flush=True)
+
+        time.sleep(10)
+
+        blocks = []
+
+        for index in range(20):
+
+            block = bytearray(4 * 1024 * 1024)
+
+            for offset in range(0, len(block), 4096):
+                block[offset] = 1
+
+            blocks.append(block)
+
+            time.sleep(0.1)
+
+        raise SystemExit("Allocation budget reached without OOM.")
