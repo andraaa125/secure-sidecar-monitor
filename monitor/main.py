@@ -16,6 +16,7 @@ from docker_models import DockerStatus
 from crash_detector import CrashDetector
 from restart_detector import RestartDetector
 from oom_detector import OOMDetector
+from gpu_detector import GPUErrorDetector
 
 
 logging.basicConfig(
@@ -59,6 +60,8 @@ class SidecarMonitor:
                 config.simulated_host_oom_enabled
             )
         )
+
+        self.gpu_detector = GPUErrorDetector()
 
         self.latest_lifecycle = None
 
@@ -263,14 +266,21 @@ class SidecarMonitor:
 
             self.emit_alert(change.failure)
 
-        # Read logs only when host OOM simulation is enabled.
-        if self.config.simulated_host_oom_enabled:
+        # Read logs only when the container identity is available.
+        if (
+            result.state_status == DockerStatus.AVAILABLE
+            and state is not None
+        ):
 
-            self.monitor_logs_once(client)
+            self.monitor_logs_once(
+                client,
+                state.container_id
+            )
 
     def monitor_logs_once(
         self,
-        client: httpx.Client
+        client: httpx.Client,
+        expected_container_id: str
     ):
 
         status, container_logs = (
@@ -301,14 +311,38 @@ class SidecarMonitor:
 
             return
 
-        # Raw logs are processed locally and never included in alerts.
-        host_failures = self.oom_detector.detect_host(
-            container_logs
+        # Reject logs if the observed container identity has changed.
+        if (
+            container_logs.container_id
+            != expected_container_id
+        ):
+
+            logger.warning(
+                "Docker logs container identity mismatch."
+            )
+
+            return
+
+        # Detect GPU memory and CUDA errors.
+        gpu_failures = self.gpu_detector.detect(
+            container_logs,
+            expected_container_id
         )
 
-        for failure in host_failures:
+        for failure in gpu_failures:
 
             self.emit_alert(failure)
+
+        # Detect synthetic host OOM signals only when enabled.
+        if self.config.simulated_host_oom_enabled:
+
+            host_failures = self.oom_detector.detect_host(
+                container_logs
+            )
+
+            for failure in host_failures:
+
+                self.emit_alert(failure)
 
     def run_docker_monitoring(self):
 
@@ -368,6 +402,8 @@ class SidecarMonitor:
             self.config.docker_timeout_seconds
         )
 
+        logger.info("GPU log monitoring: ENABLED")
+
         logger.info(
             "Host OOM simulation monitoring: %s",
             (
@@ -420,16 +456,9 @@ class SidecarMonitor:
 
             self.stop_event.set()
 
-            request_count = (
-                3
-                if self.config.simulated_host_oom_enabled
-                else 2
-            )
-
             docker_thread.join(
                 timeout=(
-                    self.config.docker_timeout_seconds
-                    * request_count
+                    self.config.docker_timeout_seconds * 3
                     + 1
                 )
             )
