@@ -10,13 +10,13 @@ from config import MonitorConfig
 from health_monitor import HealthMonitor, HealthStatus
 from failure_detector import FailureDetector, FailureEvent
 from alert_model import Alert
-
 from docker_monitor import DockerMonitor
 from docker_models import DockerStatus
 from crash_detector import CrashDetector
 from restart_detector import RestartDetector
 from oom_detector import OOMDetector
 from gpu_detector import GPUErrorDetector
+from metrics_monitor import MetricsMonitor, MetricsStatus
 
 
 logging.basicConfig(
@@ -63,11 +63,17 @@ class SidecarMonitor:
 
         self.gpu_detector = GPUErrorDetector()
 
+        self.metrics_monitor = MetricsMonitor(
+            config.base_url
+        )
+
         self.latest_lifecycle = None
+        self.latest_metrics = None
 
         self.previous_state_status = None
         self.previous_events_status = None
         self.previous_logs_status = None
+        self.previous_metrics_status = None
 
         self.previous_container_state = None
 
@@ -129,11 +135,9 @@ class SidecarMonitor:
             previous_failure is not None
             and result.status == HealthStatus.HEALTHY
         ):
-
             logger.info("Service recovered.")
 
         if failure is not None:
-
             self.emit_alert(failure)
 
     def monitor_docker_once(
@@ -229,7 +233,6 @@ class SidecarMonitor:
         )
 
         for failure in oom_failures:
-
             self.emit_alert(failure)
 
         # Evaluate container termination evidence.
@@ -308,7 +311,6 @@ class SidecarMonitor:
             status != DockerStatus.AVAILABLE
             or container_logs is None
         ):
-
             return
 
         # Reject logs if the observed container identity has changed.
@@ -343,6 +345,88 @@ class SidecarMonitor:
             for failure in host_failures:
 
                 self.emit_alert(failure)
+
+    def monitor_metrics_once(
+        self,
+        client: httpx.Client
+    ):
+
+        result = self.metrics_monitor.collect(client)
+
+        self.latest_metrics = result
+
+        if result.status != self.previous_metrics_status:
+
+            if result.status == MetricsStatus.AVAILABLE:
+
+                logger.info(
+                    "Metrics status: AVAILABLE"
+                )
+
+            else:
+
+                logger.warning(
+                    "Metrics status: %s",
+                    result.status.value
+                )
+
+            self.previous_metrics_status = result.status
+
+        if result.counter_reset:
+
+            logger.info(
+                "Metrics counter reset detected. "
+                "New baseline established."
+            )
+
+    def run_metrics_monitoring(self):
+
+        logger.info(
+            "Operational metrics monitoring started."
+        )
+
+        with httpx.Client(
+            timeout=self.config.timeout_seconds,
+            follow_redirects=False,
+            trust_env=False
+        ) as client:
+
+            while not self.stop_event.is_set():
+
+                started_at = time.monotonic()
+
+                try:
+
+                    self.monitor_metrics_once(client)
+
+                except Exception:
+
+                    self.latest_metrics = (
+                        self.metrics_monitor.invalid_result(
+                            MetricsStatus.MALFORMED
+                        )
+                    )
+
+                    self.previous_metrics_status = (
+                        MetricsStatus.MALFORMED
+                    )
+
+                    logger.error(
+                        "Unexpected metrics monitoring error."
+                    )
+
+                elapsed = time.monotonic() - started_at
+
+                remaining = max(
+                    0,
+                    self.config.interval_seconds - elapsed
+                )
+
+                self.stop_event.wait(remaining)
+
+        logger.info(
+            "Operational metrics monitoring stopped."
+        )
 
     def run_docker_monitoring(self):
 
@@ -405,6 +489,10 @@ class SidecarMonitor:
         logger.info("GPU log monitoring: ENABLED")
 
         logger.info(
+            "Operational metrics monitoring: ENABLED"
+        )
+
+        logger.info(
             "Host OOM simulation monitoring: %s",
             (
                 "ENABLED"
@@ -419,7 +507,14 @@ class SidecarMonitor:
             daemon=True
         )
 
+        metrics_thread = Thread(
+            target=self.run_metrics_monitoring,
+            name="metrics-monitoring",
+            daemon=True
+        )
+
         docker_thread.start()
+        metrics_thread.start()
 
         try:
 
@@ -463,10 +558,20 @@ class SidecarMonitor:
                 )
             )
 
+            metrics_thread.join(
+                timeout=self.config.timeout_seconds + 1
+            )
+
             if docker_thread.is_alive():
 
                 logger.warning(
                     "Docker monitoring shutdown timed out."
+                )
+
+            if metrics_thread.is_alive():
+
+                logger.warning(
+                    "Metrics monitoring shutdown timed out."
                 )
 
         logger.info("Sidecar monitor stopped.")
@@ -481,6 +586,7 @@ def main():
     except ValueError:
 
         logger.error("Invalid monitor configuration.")
+
         return 1
 
     monitor = SidecarMonitor(config)
@@ -498,4 +604,5 @@ def main():
 
 
 if __name__ == "__main__":
+
     raise SystemExit(main())
