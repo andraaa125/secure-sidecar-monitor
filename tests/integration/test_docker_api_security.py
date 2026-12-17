@@ -1,4 +1,4 @@
-import json
+﻿import json
 import subprocess
 
 import pytest
@@ -391,7 +391,7 @@ def test_events_are_filtered_to_authorized_container():
             "container_id",
             "action",
             "timestamp",
-            "timestamp_nano"
+            "timestamp_nano", "exit_code"
         }
 
     assert any(

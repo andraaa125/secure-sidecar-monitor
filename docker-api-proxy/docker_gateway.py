@@ -7,6 +7,7 @@ from config import ProxyConfig
 
 
 class DockerGateway:
+
     ALLOWED_EVENTS = frozenset({
         "start",
         "stop",
@@ -37,7 +38,24 @@ class DockerGateway:
 
         return container
 
+    @staticmethod
+    def parse_exit_code(value) -> int | None:
+
+        if (
+            isinstance(value, str)
+            and value.isascii()
+            and value.isdecimal()
+            and len(value) <= 3
+        ):
+            value = int(value)
+
+        if type(value) is int and 0 <= value <= 255:
+            return value
+
+        return None
+
     def get_state(self) -> dict:
+
         container = self._get_container()
         state = container.attrs.get("State", {})
 
@@ -57,6 +75,7 @@ class DockerGateway:
         }
 
     def get_events(self) -> list[dict]:
+
         until = int(time.time())
         since = until - self.config.event_window_seconds
 
@@ -89,11 +108,19 @@ class DockerGateway:
                 if action not in self.ALLOWED_EVENTS:
                     continue
 
+                exit_code = None
+
+                if action == "die":
+                    exit_code = self.parse_exit_code(
+                        attributes.get("exitCode")
+                    )
+
                 events.append({
                     "container_id": actor.get("ID"),
                     "action": action,
                     "timestamp": event.get("time"),
-                    "timestamp_nano": event.get("timeNano")
+                    "timestamp_nano": event.get("timeNano"),
+                    "exit_code": exit_code
                 })
 
         finally:
@@ -102,6 +129,7 @@ class DockerGateway:
         return events
 
     def get_logs(self) -> dict:
+
         container = self._get_container()
 
         since = int(time.time()) - (
@@ -122,6 +150,7 @@ class DockerGateway:
 
         try:
             for chunk in stream:
+
                 remaining = (
                     self.config.max_log_bytes
                     - len(collected)

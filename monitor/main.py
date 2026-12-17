@@ -13,6 +13,7 @@ from alert_model import Alert
 
 from docker_monitor import DockerMonitor
 from docker_models import DockerStatus
+from crash_detector import CrashDetector
 
 
 logging.basicConfig(
@@ -40,6 +41,10 @@ class SidecarMonitor:
 
         self.docker_monitor = DockerMonitor(
             config.docker_proxy_url
+        )
+
+        self.crash_detector = CrashDetector(
+            settlement_seconds=10.0
         )
 
         self.latest_lifecycle = None
@@ -192,6 +197,39 @@ class SidecarMonitor:
                 "Container ID: %s",
                 event.action.value,
                 event.container_id[:12]
+            )
+
+        # Evaluate container termination evidence.
+        terminations = self.crash_detector.detect(
+            result
+        )
+
+        for termination in terminations:
+
+            logger.info(
+                "Termination classification: %s | "
+                "Exit code: %s",
+                termination.classification.value,
+                termination.exit_code
+            )
+
+            # Only confirmed crashes produce crash alerts.
+            if termination.failure is None:
+                continue
+
+            alert = Alert.from_failure(
+                service_id=self.config.service_id,
+                failure=termination.failure
+            )
+
+            logger.warning(
+                "Failure detected: %s",
+                termination.failure.failure_type.value
+            )
+
+            logger.info(
+                "Structured alert: %s",
+                alert.to_json()
             )
 
     def run_docker_monitoring(self):

@@ -1,5 +1,8 @@
+import os
 import time
 import asyncio
+import logging
+
 from uuid import uuid4
 
 from fastapi import FastAPI, Response, HTTPException
@@ -23,10 +26,13 @@ from metrics import (
 from failure_simulator import FailureMode, simulator
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 app = FastAPI(
     title="Mock vLLM Service",
     description="A lightweight simulated vLLM service for monitoring and testing.",
-    version="1.2.0"
+    version="1.3.0"
 )
 
 
@@ -69,6 +75,32 @@ def reset_simulation():
     }
 
 
+@app.post("/simulate/crash")
+async def simulate_crash():
+
+    # Crash simulation must be explicitly enabled.
+    if os.getenv("ENABLE_CRASH_SIMULATION") != "true":
+        raise HTTPException(
+            status_code=403,
+            detail="Crash simulation is disabled."
+        )
+
+    # Prevent accidental termination of local test processes.
+    if os.name != "posix" or os.getpid() != 1:
+        raise HTTPException(
+            status_code=403,
+            detail="Crash simulation requires the container main process."
+        )
+
+    logger.error(
+        "SIMULATED SERVICE CRASH: Abnormal process termination."
+    )
+
+    # Terminate the application without graceful shutdown.
+    # This produces a real container exit with code 1.
+    os._exit(1)
+
+
 @app.post("/simulate/{mode}")
 def simulate_failure(mode: FailureMode):
     simulator.set_mode(mode)
@@ -86,6 +118,7 @@ def simulate_failure(mode: FailureMode):
 async def create_chat_completion(
     request: ChatCompletionRequest
 ):
+
     REQUESTS_RUNNING.inc()
 
     try:

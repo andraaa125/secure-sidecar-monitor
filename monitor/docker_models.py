@@ -35,6 +35,7 @@ class DockerEventAction(str, Enum):
 
 
 class ContainerState(BaseModel):
+
     model_config = ConfigDict(
         extra="forbid",
         frozen=True,
@@ -62,6 +63,7 @@ class ContainerState(BaseModel):
 
 
 class DockerEvent(BaseModel):
+
     model_config = ConfigDict(
         extra="forbid",
         frozen=True,
@@ -77,8 +79,15 @@ class DockerEvent(BaseModel):
     timestamp: int = Field(ge=0)
     timestamp_nano: int = Field(ge=0)
 
+    exit_code: int | None = Field(
+        default=None,
+        ge=0,
+        le=255
+    )
+
 
 class LifecycleResult(BaseModel):
+
     model_config = ConfigDict(
         frozen=True,
         extra="forbid"

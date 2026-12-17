@@ -1,0 +1,4 @@
+services:
+  mock-vllm:
+    environment:
+      ENABLE_CRASH_SIMULATION: "true"
