@@ -21,6 +21,7 @@ from stall_detector import SilentStallDetector
 from failure_correlator import FailureCorrelator
 from delivery_config import DeliveryConfig
 from alert_delivery import AlertDeliveryService
+from smtp_channel import EmailChannel
 
 
 logging.basicConfig(
@@ -817,8 +818,25 @@ def main():
 
         delivery_config = DeliveryConfig.from_env()
 
+        if delivery_config.webhook_url is not None:
+
+            raise ValueError(
+                "Webhook delivery is not supported."
+            )
+
+        channels = []
+
+        if delivery_config.email_recipient is not None:
+
+            channels.append(
+                EmailChannel.from_env(
+                    delivery_config.email_recipient
+                )
+            )
+
         delivery_service = AlertDeliveryService(
-            config=delivery_config
+            config=delivery_config,
+            channels=tuple(channels)
         )
 
     except ValueError:

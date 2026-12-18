@@ -1,0 +1,20 @@
+services:
+  monitor:
+    environment:
+      ALERT_WEBHOOK_ENABLED: "false"
+      ALERT_EMAIL_ENABLED: "true"
+
+      ALERT_SMTP_USERNAME: "${ALERT_SMTP_USERNAME:?SMTP username required}"
+      ALERT_EMAIL_RECIPIENT: "${ALERT_EMAIL_RECIPIENT:?Email recipient required}"
+      ALERT_AUTHORIZED_EMAIL_RECIPIENT: "${ALERT_AUTHORIZED_EMAIL_RECIPIENT:?Authorized recipient required}"
+
+      ALERT_SMTP_PASSWORD_FILE: /run/secrets/smtp-password
+      ALERT_SMTP_TIMEOUT_SECONDS: "8"
+
+    secrets:
+      - source: smtp_password
+        target: smtp-password
+
+secrets:
+  smtp_password:
+    file: ./secrets/email/smtp-password
