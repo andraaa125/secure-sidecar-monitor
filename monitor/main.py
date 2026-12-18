@@ -11,12 +11,13 @@ from health_monitor import HealthMonitor, HealthStatus
 from failure_detector import FailureDetector, FailureEvent
 from alert_model import Alert
 from docker_monitor import DockerMonitor
-from docker_models import DockerStatus
+from docker_models import DockerStatus, ContainerStatus
 from crash_detector import CrashDetector
 from restart_detector import RestartDetector
 from oom_detector import OOMDetector
 from gpu_detector import GPUErrorDetector
 from metrics_monitor import MetricsMonitor, MetricsStatus
+from stall_detector import SilentStallDetector
 
 
 logging.basicConfig(
@@ -67,8 +68,21 @@ class SidecarMonitor:
             config.base_url
         )
 
+        self.stall_detector = SilentStallDetector(
+            threshold_seconds=(
+                config.stall_threshold_seconds
+            ),
+            max_sample_gap_seconds=(
+                config.interval_seconds * 2
+                + config.timeout_seconds
+            )
+        )
+
         self.latest_lifecycle = None
         self.latest_metrics = None
+
+        self.latest_health_observation = None
+        self.latest_lifecycle_observation = None
 
         self.previous_state_status = None
         self.previous_events_status = None
@@ -101,6 +115,11 @@ class SidecarMonitor:
     def monitor_once(self, client: httpx.Client):
 
         result = self.health_monitor.check(client)
+
+        self.latest_health_observation = (
+            result.status,
+            time.monotonic()
+        )
 
         previous_failure = (
             self.failure_detector.active_failure
@@ -148,6 +167,11 @@ class SidecarMonitor:
         result = self.docker_monitor.collect(client)
 
         self.latest_lifecycle = result
+
+        self.latest_lifecycle_observation = (
+            result,
+            time.monotonic()
+        )
 
         if (
             result.state_status
@@ -250,10 +274,7 @@ class SidecarMonitor:
             )
 
             if termination.failure is not None:
-
-                self.emit_alert(
-                    termination.failure
-                )
+                self.emit_alert(termination.failure)
 
         # Detect restart and recreation events.
         lifecycle_changes = self.restart_detector.detect(
@@ -332,7 +353,6 @@ class SidecarMonitor:
         )
 
         for failure in gpu_failures:
-
             self.emit_alert(failure)
 
         # Detect synthetic host OOM signals only when enabled.
@@ -343,8 +363,70 @@ class SidecarMonitor:
             )
 
             for failure in host_failures:
-
                 self.emit_alert(failure)
+
+    def get_stall_context(self):
+
+        now = time.monotonic()
+
+        health_observation = (
+            self.latest_health_observation
+        )
+
+        lifecycle_observation = (
+            self.latest_lifecycle_observation
+        )
+
+        if (
+            health_observation is None
+            or lifecycle_observation is None
+        ):
+            return False, None
+
+        health_status, health_timestamp = (
+            health_observation
+        )
+
+        lifecycle, lifecycle_timestamp = (
+            lifecycle_observation
+        )
+
+        health_max_age = (
+            self.config.interval_seconds * 2
+            + self.config.timeout_seconds
+        )
+
+        lifecycle_max_age = (
+            self.config.interval_seconds * 2
+            + self.config.docker_timeout_seconds * 2
+        )
+
+        if (
+            health_status != HealthStatus.HEALTHY
+            or now - health_timestamp > health_max_age
+            or now - lifecycle_timestamp > lifecycle_max_age
+        ):
+            return False, None
+
+        state = lifecycle.state
+
+        if (
+            lifecycle.state_status != DockerStatus.AVAILABLE
+            or state is None
+            or state.status != ContainerStatus.RUNNING
+            or not state.running
+            or state.restarting
+        ):
+            return False, None
+
+        # Identify the current container process lifecycle.
+        service_epoch = (
+            state.container_id,
+            state.started_at,
+            state.restart_count
+        )
+
+        return True, service_epoch
 
     def monitor_metrics_once(
         self,
@@ -379,6 +461,47 @@ class SidecarMonitor:
                 "New baseline established."
             )
 
+        # Evaluate stalls only with recent health and Docker evidence.
+        healthy, service_epoch = self.get_stall_context()
+
+        previously_alerted = self.stall_detector.alerted
+
+        failure = self.stall_detector.detect(
+            result,
+            healthy=healthy,
+            service_epoch=service_epoch
+        )
+
+        if failure is not None:
+
+            # Confirm responsiveness before emitting a stall alert.
+            health_result = self.health_monitor.check(client)
+
+            current_healthy, current_epoch = (
+                self.get_stall_context()
+            )
+
+            if (
+                health_result.status == HealthStatus.HEALTHY
+                and current_healthy
+                and current_epoch == service_epoch
+            ):
+
+                self.emit_alert(failure)
+
+            else:
+
+                self.stall_detector.reset()
+
+        if (
+            previously_alerted
+            and not self.stall_detector.alerted
+        ):
+
+            logger.info(
+                "Silent stall observation cleared."
+            )
+
     def run_metrics_monitoring(self):
 
         logger.info(
@@ -410,6 +533,8 @@ class SidecarMonitor:
                     self.previous_metrics_status = (
                         MetricsStatus.MALFORMED
                     )
+
+                    self.stall_detector.reset()
 
                     logger.error(
                         "Unexpected metrics monitoring error."
@@ -449,6 +574,8 @@ class SidecarMonitor:
                     self.monitor_docker_once(client)
 
                 except Exception:
+
+                    self.latest_lifecycle_observation = None
 
                     logger.error(
                         "Unexpected Docker monitoring error."
@@ -493,6 +620,15 @@ class SidecarMonitor:
         )
 
         logger.info(
+            "Silent stall detection: ENABLED"
+        )
+
+        logger.info(
+            "Silent stall threshold: %s seconds",
+            self.config.stall_threshold_seconds
+        )
+
+        logger.info(
             "Host OOM simulation monitoring: %s",
             (
                 "ENABLED"
@@ -533,6 +669,8 @@ class SidecarMonitor:
                         self.monitor_once(client)
 
                     except Exception:
+
+                        self.latest_health_observation = None
 
                         logger.error(
                             "Unexpected monitoring error."

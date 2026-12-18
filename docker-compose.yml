@@ -38,6 +38,7 @@ services:
       HTTP_TIMEOUT_SECONDS: "3"
       DOCKER_PROXY_URL: http://docker-api-proxy:8080
       DOCKER_TIMEOUT_SECONDS: "6"
+      STALL_THRESHOLD_SECONDS: "${STALL_THRESHOLD_SECONDS:-30}"
 
     depends_on:
       - mock-vllm
