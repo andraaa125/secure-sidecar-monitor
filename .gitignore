@@ -32,3 +32,6 @@ tmp/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Local dashboard state
+runtime/

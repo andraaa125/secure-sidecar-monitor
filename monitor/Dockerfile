@@ -19,7 +19,7 @@ COPY main.py config.py health_monitor.py \
      restart_detector.py oom_detector.py \
      gpu_detector.py metrics_monitor.py \
      stall_detector.py failure_correlator.py \
-     delivery_config.py alert_delivery.py smtp_channel.py ./
+     delivery_config.py alert_delivery.py delivery_control.py smtp_channel.py ./
 
 USER appuser
 

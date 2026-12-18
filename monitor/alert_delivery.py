@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from alert_model import Alert
 from delivery_config import DeliveryConfig, ChannelName
+from delivery_control import ChannelControl
 
 
 logger = logging.getLogger("sidecar-monitor.delivery")
@@ -25,6 +26,7 @@ class QueueStatus(str, Enum):
     QUEUED = "QUEUED"
     QUEUE_FULL = "QUEUE_FULL"
     STOPPED = "STOPPED"
+    DISABLED = "DISABLED"
 
 
 class DeliveryChannel(Protocol):
@@ -50,6 +52,7 @@ class AlertDeliveryService:
     ):
 
         self.config = config
+        self.channel_control = ChannelControl.from_env()
 
         self.channels = {}
         self.queues = {}
@@ -194,6 +197,8 @@ class AlertDeliveryService:
 
                     outcomes[name] = QueueStatus.STOPPED
 
+                elif not self.channel_control.enabled(name.value):
+                    outcomes[name] = QueueStatus.DISABLED
                 else:
 
                     try:
@@ -245,6 +250,10 @@ class AlertDeliveryService:
                     "UNDELIVERED_SHUTDOWN"
                 )
 
+                return
+
+            if not self.channel_control.enabled(name.value):
+                self.log_undelivered(name, alert, "CHANNEL_DISABLED")
                 return
 
             try:

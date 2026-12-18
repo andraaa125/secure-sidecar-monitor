@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure Sidecar Monitor</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/dashboard.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">S</div>
+        <div><h1>Secure Sidecar Monitor</h1><p>Local vLLM operations dashboard</p></div>
+      </div>
+      <span class="demo"><span class="dot"></span> Local demo &nbsp;·&nbsp; mock-vllm</span>
+    </header>
+    <div id="banner" role="status" class="banner">Connecting to monitor…</div>
+    <section class="summary" aria-label="Operational overview">
+      <article class="stat"><span>Service health</span><strong id="health">Unknown</strong><small id="monitorStatus">Checking connection</small></article>
+      <article class="stat"><span>Recorded alerts</span><strong id="total">—</strong><small>Recent local incident history</small></article>
+      <article class="stat"><span>Critical alerts</span><strong id="critical">—</strong><small>Within retained history</small></article>
+      <article class="stat"><span>SMTP accepted</span><strong id="emails">—</strong><small>Confirmed server responses</small></article>
+    </section>
+    <div class="workspace">
+      <div class="controls">
+        <section class="panel">
+          <h2>Notification channels</h2>
+          <div class="channel"><div class="channel-copy"><strong>Dashboard</strong><small>Local incident recording</small></div><span class="tag success">Always on</span></div>
+          <div class="channel"><div class="channel-copy"><strong>Email</strong><small id="emailDescription">Checking SMTP configuration</small></div><label class="switch" aria-label="Enable email notifications"><input id="emailToggle" type="checkbox" disabled><span></span></label></div>
+          <div class="channel"><div class="channel-copy"><strong>SMS</strong><small>Provider not configured</small></div><label class="switch" aria-label="SMS not configured"><input type="checkbox" disabled><span></span></label></div>
+          <p class="hint">Changes apply to new alerts and pending delivery attempts, not messages already in flight.</p>
+        </section>
+        <section class="panel simulation">
+          <div class="section-head"><h2>Failure simulations</h2><span class="tag">Controlled</span></div>
+          <p>Generate operational evidence in the mock service. The monitor detects incidents independently.</p>
+          <div class="buttons">
+            <button data-action="gpu_oom"><span>GPU OOM</span><small>Synthetic application log</small></button>
+            <button data-action="cuda_error"><span>CUDA error</span><small>Synthetic application log</small></button>
+            <button data-action="host_oom" data-advanced><span>Host OOM</span><small>Simulated host event</small></button>
+            <button data-action="container_oom" data-advanced><span>Container OOM</span><small>Verified 64 MiB memory cap</small></button>
+            <button data-action="crash" data-advanced><span>Service crash</span><small>Controlled process exit</small></button>
+            <button data-action="restart"><span>Container restart</span><small>Same container identity</small></button>
+            <button data-action="recreate" data-advanced><span>Container recreation</span><small>New container identity</small></button>
+            <button data-action="unavailable"><span>Unavailable</span><small>HTTP 503</small></button>
+            <button data-action="unresponsive"><span>Unresponsive</span><small>Health request timeout</small></button>
+            <button data-action="silent_stall"><span>Silent stall</span><small>42-second active request</small></button>
+          </div>
+          <button class="restore" data-action="restore">Restore healthy state</button>
+          <p id="actionStatus" class="action-status" role="status">Ready</p>
+        </section>
+      </div>
+      <section class="panel timeline">
+        <div class="section-head"><div><h2>Incident timeline</h2><p>Newest first · verified monitor alerts and local test actions</p></div><span class="tag" id="liveTag">Connecting</span></div>
+        <div class="filters"><button class="filter active" data-filter="all">All activity</button><button class="filter" data-filter="alert">Alerts</button><button class="filter" data-filter="critical">Critical</button></div>
+        <div id="timeline" class="entries" aria-live="polite"><div class="empty">Waiting for operational events…</div></div>
+      </section>
+    </div>
+    <footer>Local demonstration only · No raw prompts, model output or credentials displayed</footer>
+  </main>
+</body>
+</html>
