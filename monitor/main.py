@@ -19,6 +19,8 @@ from gpu_detector import GPUErrorDetector
 from metrics_monitor import MetricsMonitor, MetricsStatus
 from stall_detector import SilentStallDetector
 from failure_correlator import FailureCorrelator
+from delivery_config import DeliveryConfig
+from alert_delivery import AlertDeliveryService
 
 
 logging.basicConfig(
@@ -33,10 +35,20 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 class SidecarMonitor:
 
-    def __init__(self, config: MonitorConfig):
+    def __init__(
+        self,
+        config: MonitorConfig,
+        delivery_service: AlertDeliveryService | None = None
+    ):
 
         self.config = config
         self.stop_event = Event()
+
+        self.delivery_service = (
+            delivery_service
+            if delivery_service is not None
+            else AlertDeliveryService(DeliveryConfig())
+        )
 
         self.health_monitor = HealthMonitor(
             config.base_url
@@ -130,6 +142,16 @@ class SidecarMonitor:
             "Structured alert: %s",
             alert.to_json()
         )
+
+        try:
+
+            self.delivery_service.submit(alert)
+
+        except Exception:
+
+            logger.error(
+                "Alert delivery submission failed."
+            )
 
     def monitor_once(self, client: httpx.Client):
 
@@ -717,6 +739,8 @@ class SidecarMonitor:
             daemon=True
         )
 
+        self.delivery_service.start()
+
         docker_thread.start()
         metrics_thread.start()
 
@@ -780,6 +804,8 @@ class SidecarMonitor:
                     "Metrics monitoring shutdown timed out."
                 )
 
+            self.delivery_service.stop()
+
         logger.info("Sidecar monitor stopped.")
 
 
@@ -789,13 +815,24 @@ def main():
 
         config = MonitorConfig.from_env()
 
+        delivery_config = DeliveryConfig.from_env()
+
+        delivery_service = AlertDeliveryService(
+            config=delivery_config
+        )
+
     except ValueError:
 
-        logger.error("Invalid monitor configuration.")
+        logger.error(
+            "Invalid monitor or alert delivery configuration."
+        )
 
         return 1
 
-    monitor = SidecarMonitor(config)
+    monitor = SidecarMonitor(
+        config,
+        delivery_service=delivery_service
+    )
 
     def handle_shutdown(signum, frame):
 
