@@ -18,7 +18,7 @@ COPY main.py config.py health_monitor.py \
      docker_models.py crash_detector.py \
      restart_detector.py oom_detector.py \
      gpu_detector.py metrics_monitor.py \
-     stall_detector.py ./
+     stall_detector.py failure_correlator.py ./
 
 USER appuser
 

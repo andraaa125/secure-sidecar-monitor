@@ -18,6 +18,7 @@ from oom_detector import OOMDetector
 from gpu_detector import GPUErrorDetector
 from metrics_monitor import MetricsMonitor, MetricsStatus
 from stall_detector import SilentStallDetector
+from failure_correlator import FailureCorrelator
 
 
 logging.basicConfig(
@@ -78,6 +79,15 @@ class SidecarMonitor:
             )
         )
 
+        self.failure_correlator = FailureCorrelator(
+            wait_seconds=(
+                10 + config.interval_seconds * 2
+            ),
+            evidence_window_seconds=(
+                config.interval_seconds + config.timeout_seconds
+            )
+        )
+
         self.latest_lifecycle = None
         self.latest_metrics = None
 
@@ -96,6 +106,15 @@ class SidecarMonitor:
         self.stop_event.set()
 
     def emit_alert(self, failure: FailureEvent):
+
+        outcomes = self.failure_correlator.process_specific(
+            failure
+        )
+
+        for outcome in outcomes:
+            self.publish_alert(outcome)
+
+    def publish_alert(self, failure: FailureEvent):
 
         alert = Alert.from_failure(
             service_id=self.config.service_id,
@@ -150,14 +169,54 @@ class SidecarMonitor:
 
         failure = self.failure_detector.detect(result)
 
+        outcomes = self.failure_correlator.process_health(
+            status=result.status,
+            failure=failure,
+            scope=self.get_health_correlation_scope()
+        )
+
+        for outcome in outcomes:
+            self.publish_alert(outcome)
+
         if (
             previous_failure is not None
             and result.status == HealthStatus.HEALTHY
         ):
             logger.info("Service recovered.")
 
-        if failure is not None:
-            self.emit_alert(failure)
+    def get_health_correlation_scope(self):
+
+        observation = self.latest_lifecycle_observation
+
+        if observation is None:
+            return None
+
+        lifecycle, observed_at = observation
+
+        max_age = (
+            self.config.interval_seconds * 2
+            + self.config.docker_timeout_seconds * 2
+        )
+
+        if time.monotonic() - observed_at > max_age:
+            return None
+
+        if lifecycle.state_status != DockerStatus.AVAILABLE:
+            return None
+
+        state = lifecycle.state
+
+        if state is None:
+            return None
+
+        started_ns = self.crash_detector.parse_timestamp(
+            state.started_at
+        )
+
+        if started_ns is None or started_ns <= 0:
+            return None
+
+        return (state.container_id, started_ns)
 
     def monitor_docker_once(
         self,
@@ -614,6 +673,15 @@ class SidecarMonitor:
         )
 
         logger.info("GPU log monitoring: ENABLED")
+
+        logger.info(
+            "Failure correlation: ENABLED"
+        )
+
+        logger.info(
+            "Failure correlation window: %s seconds",
+            self.failure_correlator.wait_seconds
+        )
 
         logger.info(
             "Operational metrics monitoring: ENABLED"

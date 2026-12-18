@@ -297,7 +297,18 @@ class OOMDetector:
                 FailureEvent(
                     failure_type=FailureType.CONTAINER_OOM,
                     severity=Severity.CRITICAL,
-                    detection_source=source
+                    detection_source=source,
+                    correlation_scope=(
+                        (
+                            incident.container_id,
+                            incident.state_started_ns
+                        )
+                        if incident.state_started_ns is not None
+                        else None
+                    ),
+                    correlation_timestamp_ns=(
+                        incident.state_finished_ns
+                    )
                 )
             )
 

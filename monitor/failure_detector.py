@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from health_monitor import HealthCheckResult, HealthStatus
 
@@ -11,9 +11,22 @@ from alert_types import (
 
 @dataclass(frozen=True)
 class FailureEvent:
+
     failure_type: FailureType
     severity: Severity
     detection_source: DetectionSource
+
+    correlation_scope: tuple[str, int] | None = field(
+        default=None,
+        compare=False,
+        repr=False
+    )
+
+    correlation_timestamp_ns: int | None = field(
+        default=None,
+        compare=False,
+        repr=False
+    )
 
 
 class FailureDetector:

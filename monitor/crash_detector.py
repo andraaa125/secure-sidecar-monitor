@@ -458,13 +458,25 @@ class CrashDetector:
             else DetectionSource.DOCKER_EVENT
         )
 
+        started_ns = (
+            self.parse_timestamp(state.started_at)
+            if state is not None
+            else None
+        )
+
         return TerminationResult(
             classification=TerminationType.SERVICE_CRASH,
             exit_code=exit_code,
             failure=FailureEvent(
                 failure_type=FailureType.SERVICE_CRASH,
                 severity=Severity.CRITICAL,
-                detection_source=detection_source
+                detection_source=detection_source,
+                correlation_scope=(
+                    (pending.container_id, started_ns)
+                    if started_ns is not None
+                    else None
+                ),
+                correlation_timestamp_ns=pending.timestamp_nano
             )
         )
 
