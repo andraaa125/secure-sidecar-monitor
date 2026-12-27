@@ -1,5 +1,8 @@
 services:
   monitor:
+    networks:
+      - delivery-network
+
     environment:
       ALERT_WEBHOOK_ENABLED: "false"
       ALERT_EMAIL_ENABLED: "true"
@@ -18,3 +21,7 @@ services:
 secrets:
   smtp_password:
     file: ./secrets/email/smtp-password
+
+networks:
+  delivery-network:
+    driver: bridge

@@ -12,6 +12,7 @@ services:
 
     networks:
       - monitoring-network
+      - demo-access-network
 
     mem_limit: 256m
     memswap_limit: 256m
@@ -22,6 +23,10 @@ services:
 
     cap_drop:
       - ALL
+
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
 
   monitor:
     build:
@@ -58,6 +63,10 @@ services:
     cap_drop:
       - ALL
 
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+
   docker-api-proxy:
     build:
       context: ./docker-api-proxy
@@ -68,6 +77,9 @@ services:
 
     environment:
       MONITORED_CONTAINER_NAME: mock-vllm
+
+    group_add:
+      - "${DOCKER_SOCKET_GID:-0}"
 
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -93,7 +105,11 @@ services:
 networks:
   monitoring-network:
     driver: bridge
+    internal: true
 
   docker-api-network:
     driver: bridge
     internal: true
+
+  demo-access-network:
+    driver: bridge

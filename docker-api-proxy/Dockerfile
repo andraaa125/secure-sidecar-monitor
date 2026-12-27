@@ -9,7 +9,12 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
+RUN groupadd --system appgroup && \
+    useradd --system --gid appgroup appuser
+
 COPY main.py config.py docker_gateway.py ./
+
+USER appuser
 
 EXPOSE 8080
 
