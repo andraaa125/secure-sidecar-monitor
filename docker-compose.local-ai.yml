@@ -1,0 +1,43 @@
+# CPU-only llama.cpp. No published ports or external inference network.
+services:
+  local-model:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13642@sha256:718b36c05850675e9c7a19e7f57ee21497556e83fbb58a2b81f2ac3119eee4ee
+    platform: linux/amd64
+    pull_policy: never
+    container_name: sidecar-local-model
+    user: "10001:10001"
+    command:
+      - --model
+      - /models/qwen.gguf
+      - --alias
+      - qwen2.5:0.5b-instruct
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "512"
+      - --parallel
+      - "1"
+      - --threads
+      - "1"
+      - --n-gpu-layers
+      - "0"
+      - --log-disable
+    volumes:
+      - local-model-data:/models:ro
+    networks:
+      - inference-network
+    mem_limit: 1200m
+    memswap_limit: 1200m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+volumes:
+  local-model-data:
+    external: true
+    name: secure-sidecar-monitor-gguf-model

@@ -12,13 +12,16 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.requests import ClientDisconnect
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from dashboard.actions import ACTIONS, Actions, docker
 from dashboard.control import DashboardControl
 from dashboard.history import History
+from dashboard.telemetry import Telemetry
+from dashboard.policy import STALL_FORMAT, parse_stall, recreate_monitor
+from dashboard.chat import MAX_PROMPT, send_chat
 
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,18 +34,37 @@ class SwitchRequest(BaseModel):
     enabled: bool
 
 
+class PolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    stall_seconds: int = Field(ge=30, le=60)
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT)
+
+
 class Runtime:
 
     def __init__(self):
         self.history = History(ROOT / "runtime" / "incidents.sqlite3")
         self.control = DashboardControl()
+        self.local_ai_enabled = os.environ.get("DASHBOARD_LOCAL_AI") == "true"
+        self.telemetry = Telemetry(local_ai=self.local_ai_enabled)
         self.actions = Actions(
-            self.history, advanced=os.environ.get("DASHBOARD_ADVANCED_TESTS") == "true"
+            self.history, advanced=os.environ.get("DASHBOARD_ADVANCED_TESTS") == "true",
+            telemetry=self.telemetry, interactive=True,
         )
         self.csrf = secrets.token_urlsafe(32)
         self.stop_event = Event()
         self.lock = Lock()
         self.email_ready = False
+        self.operation_lock = Lock()
+        self.chat_gate = Lock()
+        self.policy_busy = False
+        self.policy_active = None
+        self.policy_message = ""
+        self.policy_worker = None
         self.worker = Thread(target=self.poll, daemon=True)
 
     def poll(self):
@@ -54,7 +76,7 @@ class Runtime:
                     "docker", "inspect", "sidecar-monitor", "--format",
                     '{{.State.Running}}|{{range .Config.Env}}'
                     '{{if eq . "ALERT_CHANNEL_CONTROL_FILE=/tmp/dashboard-control.json"}}control;{{end}}'
-                    '{{if eq . "ALERT_EMAIL_ENABLED=true"}}email;{{end}}{{end}}'
+                    '{{if eq . "ALERT_EMAIL_ENABLED=true"}}email;{{end}}' + STALL_FORMAT + '{{end}}'
                 ], timeout=5)
                 online = state.startswith("true|")
                 ready = online and "control;" in state and "email;" in state
@@ -67,6 +89,7 @@ class Runtime:
                     self.control.clear()
                 with self.lock:
                     self.email_ready = ready
+                    self.policy_active = parse_stall(state)
                 self.history.set_online(online)
                 if online:
                     output = docker([
@@ -82,25 +105,100 @@ class Runtime:
             except Exception:
                 with self.lock:
                     self.email_ready = False
+                    self.policy_active = None
                 self.history.set_online(False)
             self.stop_event.wait(3)
 
     def state(self):
         with self.lock:
-            ready = self.email_ready
+            ready = self.email_ready and not self.policy_busy
+            policy = {"active_seconds": self.policy_active, "busy": self.policy_busy, "message": self.policy_message}
         state = self.history.snapshot()
         control = self.control.read()
         return {
             **state,
+            "policy": policy,
             "channels": {
                 "email": {"configured": ready, "enabled": ready and control["email"]},
                 "sms": {"configured": False, "enabled": False},
             },
             "action": self.actions.snapshot(),
+            "chat_busy": self.chat_gate.locked(),
+            "local_ai_enabled": self.local_ai_enabled,
+            "telemetry": self.telemetry.snapshot(),
         }
 
+    def start_action(self, action):
+        with self.operation_lock:
+            with self.lock:
+                if self.policy_busy:
+                    raise RuntimeError("Monitor configuration is changing")
+                seconds = self.policy_active
+            if action == "silent_stall" and seconds is None:
+                raise ValueError("Monitor stall threshold not confirmed")
+            if action == "silent_stall" and self.chat_gate.locked():
+                raise RuntimeError("Wait for the current chat request")
+            if seconds is not None:
+                self.actions.stall_threshold_seconds = seconds
+            self.actions.start(action)
+
+    def claim_chat(self):
+        if not self.operation_lock.acquire(blocking=False):
+            raise HTTPException(409, "Dashboard operation in progress")
+        try:
+            with self.lock:
+                if self.policy_busy or self.stop_event.is_set():
+                    raise HTTPException(409, "Monitor configuration is changing")
+            if not self.chat_gate.acquire(blocking=False):
+                raise HTTPException(409, "One chat request at a time")
+            try:
+                self.actions.register_chat()
+            except RuntimeError:
+                self.chat_gate.release()
+                raise HTTPException(409, "Wait until the silent stall is armed") from None
+        finally:
+            self.operation_lock.release()
+
+    def start_policy(self, seconds):
+        with self.operation_lock:
+            if self.actions.snapshot()["active"] or self.chat_gate.locked():
+                raise HTTPException(409, "Wait until the test or request finishes")
+            with self.lock:
+                if self.policy_busy or self.stop_event.is_set():
+                    raise HTTPException(409, "Monitor configuration is changing")
+                if self.policy_active == seconds:
+                    self.policy_message = "Threshold already active."
+                    return
+                self.policy_busy = True
+                self.policy_message = "Applying policy; restarting the monitor only."
+            self.policy_worker = Thread(target=self.apply_policy, args=(seconds,), daemon=True)
+            self.policy_worker.start()
+
+    def apply_policy(self, seconds):
+        try:
+            self.control.set_email(False)
+            self.history.set_online(False)
+            actual = recreate_monitor(seconds, self.actions.advanced)
+            self.control.set_email(False)
+            with self.lock:
+                self.policy_active = actual
+                self.policy_message = "Threshold verified on monitor. Email is off; enable it again if needed."
+        except Exception:
+            with self.lock:
+                self.policy_message = "Could not verify the new policy. Check the active value and monitor status."
+            self.control.clear()
+        finally:
+            with self.lock:
+                self.policy_busy = False
+
     def set_email(self, enabled):
+        with self.operation_lock:
+            return self._set_email(enabled)
+
+    def _set_email(self, enabled):
         with self.lock:
+            if self.policy_busy:
+                raise HTTPException(409, "Wait until the monitor is configured")
             if enabled and not self.email_ready:
                 raise HTTPException(409, "Email delivery not configured")
         try:
@@ -111,12 +209,15 @@ class Runtime:
             raise HTTPException(503, "Monitor notification switch unavailable") from None
 
     def shutdown(self):
+        if self.policy_worker:
+            self.policy_worker.join(timeout=80)
         try:
             self.control.set_email(False)
         except RuntimeError:
             logger.warning("Could not confirm that email is disabled.")
         actions_stopped = self.actions.shutdown()
         self.stop_event.set()
+        self.telemetry.shutdown()
         self.worker.join(timeout=15)
         if actions_stopped and not self.worker.is_alive():
             self.history.close()
@@ -127,6 +228,7 @@ async def lifespan(app):
     runtime = Runtime()
     app.state.runtime = runtime
     runtime.worker.start()
+    runtime.telemetry.start()
     try:
         yield
     finally:
@@ -205,9 +307,48 @@ def action(action: str, request: Request):
     if action not in ACTIONS:
         raise HTTPException(404, "Unsupported simulation")
     try:
-        request.app.state.runtime.actions.start(action)
+        request.app.state.runtime.start_action(action)
     except ValueError:
         raise HTTPException(409, "Scenario not configured") from None
     except RuntimeError:
         raise HTTPException(409, "Another scenario is running") from None
     return {"status": "started"}
+
+
+@app.post("/api/policy/stall")
+async def set_stall_policy(request: Request):
+    authorized(request)
+    body = bytearray()
+    try:
+        async with asyncio.timeout(3):
+            async for chunk in request.stream():
+                if len(chunk) > 256 - len(body):
+                    raise HTTPException(413, "Request too large")
+                body.extend(chunk)
+        payload = PolicyRequest.model_validate_json(bytes(body))
+    except (ValidationError, ValueError, ClientDisconnect, TimeoutError):
+        raise HTTPException(400, "Invalid stall threshold") from None
+    await asyncio.to_thread(request.app.state.runtime.start_policy, payload.stall_seconds)
+    return {"status": "accepted"}
+
+@app.post("/api/chat")
+async def chat(request: Request):
+    authorized(request)
+    body = bytearray()
+    try:
+        async with asyncio.timeout(3):
+            async for chunk in request.stream():
+                if len(chunk) > 4096 - len(body):
+                    raise HTTPException(413, "Request too large")
+                body.extend(chunk)
+        payload = ChatRequest.model_validate_json(bytes(body))
+        if not payload.prompt.strip():
+            raise ValueError("Empty prompt")
+    except (ValidationError, ValueError, ClientDisconnect, TimeoutError):
+        raise HTTPException(400, "Invalid chat request") from None
+    runtime = request.app.state.runtime
+    runtime.claim_chat()
+    try:
+        return await send_chat(payload.prompt.strip())
+    finally:
+        runtime.chat_gate.release()

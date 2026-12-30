@@ -13,6 +13,7 @@ services:
     networks:
       - monitoring-network
       - demo-access-network
+      - inference-network
 
     mem_limit: 256m
     memswap_limit: 256m
@@ -113,3 +114,7 @@ networks:
 
   demo-access-network:
     driver: bridge
+
+  inference-network:
+    driver: bridge
+    internal: true

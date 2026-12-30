@@ -12,13 +12,16 @@ services:
       - |
         import time
         from pathlib import Path
+        from threading import Thread
 
         memory_limit = Path("/sys/fs/cgroup/memory.max")
         swap_limit = Path("/sys/fs/cgroup/memory.swap.max")
+        memory_current = Path("/sys/fs/cgroup/memory.current")
 
         if (
             not memory_limit.is_file()
             or not swap_limit.is_file()
+            or not memory_current.is_file()
         ):
             raise SystemExit("Test aborted: cgroup limits unavailable.")
 
@@ -30,19 +33,47 @@ services:
 
         print("Verified: 64 MiB memory limit and no swap.", flush=True)
 
-        time.sleep(10)
+        def sample():
+            used = int(memory_current.read_text().strip())
+            print(f"CGROUP_SAMPLE used={used} limit=67108864", flush=True)
 
-        blocks = []
+        # Run the actual mock service and allocator inside the SAME process.
+        # The health/metrics endpoints remain available until the process is killed.
+        sample()
+        import uvicorn
+        server = uvicorn.Server(uvicorn.Config(
+            "main:app", host="0.0.0.0", port=8000, workers=1
+        ))
 
-        for index in range(20):
+        def allocate():
+            deadline = time.monotonic() + 15
+            while not server.started and time.monotonic() < deadline:
+                if server.should_exit:
+                    return
+                time.sleep(0.1)
+            if not server.started:
+                server.should_exit = True
+                return
 
-            block = bytearray(4 * 1024 * 1024)
+            try:
+                # A baseline period allows the monitor to observe healthy operation.
+                sample()
+                time.sleep(8)
+                blocks = []
+                for index in range(80):
+                    if server.should_exit:
+                        return
+                    block = bytearray(1024 * 1024)
+                    for offset in range(0, len(block), 4096):
+                        block[offset] = 1
+                    blocks.append(block)
+                    sample()
+                    time.sleep(0.65)
+            finally:
+                # If the budget is reached without a kernel OOM kill, stop.
+                # The host-side action will explicitly reject a non-OOM exit.
+                server.should_exit = True
 
-            for offset in range(0, len(block), 4096):
-                block[offset] = 1
-
-            blocks.append(block)
-
-            time.sleep(0.1)
-
-        raise SystemExit("Allocation budget reached without OOM.")
+        worker = Thread(target=allocate, daemon=True)
+        worker.start()
+        server.run()

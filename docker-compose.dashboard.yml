@@ -1,5 +1,5 @@
 services:
   monitor:
     environment:
-      STALL_THRESHOLD_SECONDS: "30"
+      STALL_THRESHOLD_SECONDS: "${STALL_THRESHOLD_SECONDS:-30}"
       ALERT_CHANNEL_CONTROL_FILE: /tmp/dashboard-control.json

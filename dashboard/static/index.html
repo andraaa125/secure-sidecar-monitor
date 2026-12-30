@@ -5,59 +5,162 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Secure Sidecar Monitor</title>
   <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/dashboard.js" defer></script>
+  <script defer src="/static/dashboard.js"></script>
 </head>
 <body>
-  <main class="shell">
-    <header class="top">
-      <div class="brand">
-        <div class="mark" aria-hidden="true">S</div>
-        <div><h1>Secure Sidecar Monitor</h1><p>Local vLLM operations dashboard</p></div>
-      </div>
-      <span class="demo"><span class="dot"></span> Local demo &nbsp;·&nbsp; mock-vllm</span>
-    </header>
-    <div id="banner" role="status" class="banner">Connecting to monitor…</div>
-    <section class="summary" aria-label="Operational overview">
-      <article class="stat"><span>Service health</span><strong id="health">Unknown</strong><small id="monitorStatus">Checking connection</small></article>
-      <article class="stat"><span>Recorded alerts</span><strong id="total">—</strong><small>Recent local incident history</small></article>
-      <article class="stat"><span>Critical alerts</span><strong id="critical">—</strong><small>Within retained history</small></article>
-      <article class="stat"><span>SMTP accepted</span><strong id="emails">—</strong><small>Confirmed server responses</small></article>
+  <header class="top"><div class="top-inner">
+    <div><h1>Secure Sidecar Monitor</h1><p>vLLM-compatible test gateway <span class="dot">·</span> Local Docker</p></div>
+    <div class="header-right">
+      <span class="connection" id="connection"><i></i> Connecting</span>
+      <label class="email"><span>Email alerts <small id="emailState">Checking</small></span><input id="emailToggle" type="checkbox" disabled aria-label="Enable email alerts"><span class="switch"></span></label>
+    </div>
+  </div></header>
+  <main>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <section class="health-panel" aria-label="Current service health">
+      <div class="health-main"><span class="eyebrow">Service status</span><strong id="health" class="state neutral">Connecting</strong><p id="healthDetail">Waiting for real measurements</p></div>
+      <div class="health-stat"><span>HTTP heartbeat</span><strong id="httpValue">—</strong><small id="httpDetail">Direct local check every second</small></div>
+      <div class="health-stat"><span>Container</span><strong id="containerValue">—</strong><small id="containerDetail">Waiting for Docker</small></div>
+      <div class="health-stat"><span>Sidecar monitor</span><strong id="monitorValue">—</strong><small id="monitorDetail">Waiting for monitor</small></div>
     </section>
-    <div class="workspace">
-      <div class="controls">
-        <section class="panel">
-          <h2>Notification channels</h2>
-          <div class="channel"><div class="channel-copy"><strong>Dashboard</strong><small>Local incident recording</small></div><span class="tag success">Always on</span></div>
-          <div class="channel"><div class="channel-copy"><strong>Email</strong><small id="emailDescription">Checking SMTP configuration</small></div><label class="switch" aria-label="Enable email notifications"><input id="emailToggle" type="checkbox" disabled><span></span></label></div>
-          <div class="channel"><div class="channel-copy"><strong>SMS</strong><small>Provider not configured</small></div><label class="switch" aria-label="SMS not configured"><input type="checkbox" disabled><span></span></label></div>
-          <p class="hint">Changes apply to new alerts and pending delivery attempts, not messages already in flight.</p>
-        </section>
-        <section class="panel simulation">
-          <div class="section-head"><h2>Failure simulations</h2><span class="tag">Controlled</span></div>
-          <p>Generate operational evidence in the mock service. The monitor detects incidents independently.</p>
-          <div class="buttons">
-            <button data-action="gpu_oom"><span>GPU OOM</span><small>Synthetic application log</small></button>
-            <button data-action="cuda_error"><span>CUDA error</span><small>Synthetic application log</small></button>
-            <button data-action="host_oom" data-advanced><span>Host OOM</span><small>Simulated host event</small></button>
-            <button data-action="container_oom" data-advanced><span>Container OOM</span><small>Verified 64 MiB memory cap</small></button>
-            <button data-action="crash" data-advanced><span>Service crash</span><small>Controlled process exit</small></button>
-            <button data-action="restart"><span>Container restart</span><small>Same container identity</small></button>
-            <button data-action="recreate" data-advanced><span>Container recreation</span><small>New container identity</small></button>
-            <button data-action="unavailable"><span>Unavailable</span><small>HTTP 503</small></button>
-            <button data-action="unresponsive"><span>Unresponsive</span><small>Health request timeout</small></button>
-            <button data-action="silent_stall"><span>Silent stall</span><small>42-second active request</small></button>
+    <div class="layout">
+      <aside class="panel controls">
+        <h2>Fault tests</h2>
+        <p class="muted">Controlled faults · automatic recovery.</p>
+        <div class="fault-group">
+          <h3>Service &amp; memory</h3>
+          <div class="fault-buttons">
+            <button data-action="container_oom" data-advanced><b>Container OOM</b><small>Exhaust 64 MiB limit</small></button>
+            <button data-action="crash" data-advanced><b>Service crash</b><small>Exit the process</small></button>
+            <button data-action="silent_stall"><b>Silent stall</b><small>Arm, then send a message</small></button>
+            <button data-action="unavailable"><b>Unavailable</b><small>Return HTTP 503</small></button>
+            <button data-action="unresponsive"><b>Unresponsive</b><small>Health check timeout</small></button>
           </div>
-          <button class="restore" data-action="restore">Restore healthy state</button>
-          <p id="actionStatus" class="action-status" role="status">Ready</p>
+        </div>
+        <div class="fault-group">
+          <h3>Docker lifecycle</h3>
+          <div class="fault-buttons">
+            <button data-action="restart"><b>Restart</b><small>Same container ID</small></button>
+            <button data-action="recreate" data-advanced><b>Recreate</b><small>New container ID</small></button>
+          </div>
+        </div>
+        <div class="fault-group hardware">
+          <h3>Hardware simulations</h3>
+          <p>Mock error signals. No real GPU or host exhaustion.</p>
+          <div class="fault-buttons">
+            <button data-action="host_oom" data-advanced><b>Host OOM</b><small>Host memory signal</small></button>
+            <button data-action="gpu_oom"><b>GPU OOM</b><small>GPU memory signal</small></button>
+            <button data-action="cuda_error"><b>CUDA error</b><small>GPU error signal</small></button>
+          </div>
+        </div>
+        <button id="recover" class="recover" data-action="restore" hidden>Recover target</button>
+        <p id="controlHint" class="muted small"></p>
+        <details class="test-guide">
+          <summary>How to demonstrate each fault</summary>
+          <dl>
+            <dt>Container OOM</dt><dd>Watch RAM climb to its 64 MiB limit, the process stop, and a fresh normal container appear.</dd>
+            <dt>Service crash</dt><dd>Send a chat, then crash the process. Watch the request fail and heartbeats turn red.</dd>
+            <dt>Silent stall</dt><dd>Arm the test, then send a chat. Requests stay active but generation stays at zero until detection.</dd>
+            <dt>Unavailable</dt><dd>Try a chat during the fault. The service returns HTTP 503; recovery brings HTTP 200 back.</dd>
+            <dt>Unresponsive</dt><dd>Try a chat during the fault. The HTTP probe times out and the request cannot finish normally.</dd>
+            <dt>Restart</dt><dd>Compare the same container ID and changed start time. A request in flight may be interrupted.</dd>
+            <dt>Recreate</dt><dd>Compare the old and new Docker IDs. A request in flight may be interrupted.</dd>
+            <dt>Host OOM</dt><dd>Mock host-memory signal; the chat returns HTTP 500. No physical RAM exhaustion.</dd>
+            <dt>GPU OOM</dt><dd>Mock GPU-memory signal; the chat returns HTTP 500. No physical GPU allocation.</dd>
+            <dt>CUDA error</dt><dd>Mock GPU-compute signal; the chat returns HTTP 500. No real CUDA execution.</dd>
+          </dl>
+        </details>
+        <details class="settings" open aria-labelledby="settingsHeading">
+          <summary id="settingsHeading">Monitoring thresholds</summary>
+          <label for="stallSlider">Stall alert <output id="stallDraft">30 s</output></label>
+          <input id="stallSlider" type="range" min="30" max="60" step="5" value="30" disabled>
+          <p>Active monitor threshold: <strong id="stallActive">Checking…</strong></p>
+          <button id="applyPolicy" class="apply" disabled>Apply &amp; restart monitor</button>
+          <p id="policyStatus">Changes the real monitor. Email is switched off during restart.</p>
+          <label for="ramSlider">RAM visual warning <output id="ramThresholdValue">80%</output></label>
+          <input id="ramSlider" type="range" min="50" max="95" step="5" value="80">
+          <p>Visual warning only — not an email threshold. Docker OOM triggers its own critical alert.</p>
+        </details>
+      </aside>
+      <section class="measurements" id="measurements" aria-label="Live service measurements">
+        <section class="panel chat-panel" id="chatPanel" aria-label="Live local chat test">
+          <div class="chat-header">
+            <div><h2>Live inference</h2><p id="modelStatus">Checking local model…</p></div>
+            <span id="chatBadge" class="chat-badge neutral">Ready</span>
+          </div>
+          <div class="chat-layout">
+            <div class="chat-workspace">
+              <div id="chatMessages" class="chat-messages" role="log" aria-live="polite">
+                <p class="chat-empty">Ask any question. Watch requests and output progress; arm Silent stall before sending to test a stuck request.</p>
+              </div>
+              <div class="chat-status-row">
+                <span id="chatStatus" role="status">Ready to send</span><span id="chatElapsed"></span>
+              </div>
+              <form id="chatForm" class="chat-form" autocomplete="off">
+                <input id="chatInput" aria-label="Chat message" type="text" maxlength="500" placeholder="How many fingers does a human have?" required autocomplete="off" disabled>
+                <button id="chatSend" type="submit" disabled>Send</button>
+              </form>
+              <div class="chat-footer"><button id="chatExample" type="button" class="text-btn">Use example question</button><button id="chatClear" type="button" class="text-btn">Clear chat</button></div>
+              <p class="chat-privacy">Local model · chat text excluded from incident history and email.</p>
+            </div>
+            <div class="workload" aria-label="Measured inference workload">
+              <div class="workload-chart" id="requestCard">
+                <div class="chart-head"><div><h3>Active requests</h3><p>In progress</p></div><strong id="requestValue">—</strong></div>
+                <canvas id="requestChart" role="img" aria-label="Measured active requests"></canvas>
+              </div>
+              <div class="workload-chart" id="generationCard">
+                <div class="chart-head"><div><h3>Generation progress</h3><p>Output updates/s · 0 when idle</p></div><strong id="tokenValue">—</strong></div>
+                <canvas id="tokenChart" role="img" aria-label="Measured streamed generation progress per second"></canvas>
+              </div>
+              <div class="workload-foot"><span id="metricSample">Waiting for metrics</span><span>Blue = message submitted</span></div>
+              <p id="workloadHint" class="workload-hint">Live output fragments; exact model token count on completion.</p>
+            </div>
+          </div>
         </section>
-      </div>
-      <section class="panel timeline">
-        <div class="section-head"><div><h2>Incident timeline</h2><p>Newest first · verified monitor alerts and local test actions</p></div><span class="tag" id="liveTag">Connecting</span></div>
-        <div class="filters"><button class="filter active" data-filter="all">All activity</button><button class="filter" data-filter="alert">Alerts</button><button class="filter" data-filter="critical">Critical</button></div>
-        <div id="timeline" class="entries" aria-live="polite"><div class="empty">Waiting for operational events…</div></div>
+        <section class="panel test-panel" id="run" aria-label="Selected test evidence">
+          <div class="test-heading">
+            <div><h2 id="runTitle">Current activity</h2><p id="runStatus" role="status">Select a fault test. Live measurements remain independent.</p></div>
+            <div class="run-meta"><span id="runElapsed">—</span><span id="runEmail">—</span></div>
+          </div>
+          <div id="runEvidence" hidden>
+            <details class="test-plan-details"><summary>Test instructions and expected evidence</summary><div class="test-plan"><div><small>What you are testing</small><span id="planEffect"></span></div><div><small>What to watch</small><span id="planWatch"></span></div><div><small>How service recovers</small><span id="planRecovery"></span></div></div></details>
+            <div class="stage-grid" aria-label="Test stages">
+              <div id="stageTrigger" class="stage"><small>1 · Test started</small><b id="stageTriggerText">—</b></div>
+              <div id="stageFault" class="stage"><small>2 · Monitor alert</small><b id="stageFaultText">Waiting</b></div>
+              <div id="stageEmail" class="stage"><small>3 · Email</small><b id="stageEmailText">Waiting</b></div>
+              <div id="stageRecovery" class="stage"><small>4 · Service verified</small><b id="stageRecoveryText">Waiting</b></div>
+            </div>
+            <div class="signal-grid">
+              <div class="signal"><span id="signalLeftLabel">Observed evidence</span><strong id="signalLeft">—</strong><small id="signalLeftDetail"></small></div>
+              <div class="signal"><span id="signalRightLabel">What the monitor sees</span><strong id="signalRight">—</strong><small id="signalRightDetail"></small></div>
+            </div>
+            <div id="signalProgressWrap" class="signal-progress" hidden><label for="signalProgress" id="signalProgressLabel"></label><progress id="signalProgress" max="100" value="0"></progress></div>
+            <p id="signalExplanation" class="signal-explanation"></p>
+          </div>
+          <p id="runProof" class="proof" hidden></p>
+          <details id="runDetails" hidden><summary>Recovery operations and timestamps</summary><ol id="runLog" class="run-log"></ol></details>
+        </section>
+        <div class="resource-row">
+        <div class="panel chart-panel main-chart">
+          <div class="chart-head"><div><h2>Target RAM</h2><p id="ramDetail">Measured RAM / container limit</p></div><strong id="ramValue">—</strong></div>
+          <canvas id="ramChart" role="img" aria-label="Actual container memory usage over time"></canvas>
+          <div class="chart-foot"><span id="ramNote">Waiting for sample</span><span class="legend"><i class="fault-key"></i> Observed fault <i class="alert-key"></i> Alert recorded <i class="recover-key"></i> Verified</span></div>
+        </div>
+        <div class="panel chart-panel cpu-panel"><div class="chart-head"><div><h2>Target CPU</h2><p>Docker process usage</p></div><strong id="cpuValue">—</strong></div><canvas id="cpuChart" role="img" aria-label="Actual target CPU usage"></canvas><div class="model-resources"><span>Model engine (separate container)</span><strong id="modelResources">—</strong></div></div>
+        </div>
+        <div class="panel heartbeat-panel">
+          <div class="chart-head"><div><h2>Service availability</h2><p>One tile per actual health check. Green = HTTP 200; red = error or timeout.</p></div><strong id="heartbeatTime">—</strong></div>
+          <canvas id="heartbeatChart" role="img" aria-label="Actual HTTP heartbeat history; green for 200, red for failed checks"></canvas>
+          <div class="chart-foot"><span id="sampleStatus">Waiting for measurements</span><span>Gaps = no measurement</span></div>
+          <div class="latency-heading"><div><h3>HTTP response time</h3><small>Milliseconds for completed local health probes; timeouts have no measured response time.</small></div><strong id="latencyValue">—</strong></div>
+          <canvas id="latencyChart" role="img" aria-label="Actual measured HTTP response latency in milliseconds"></canvas>
+        </div>
       </section>
     </div>
-    <footer>Local demonstration only · No raw prompts, model output or credentials displayed</footer>
+    <section class="panel history">
+      <div class="history-head"><h2>Incident history</h2><span id="historyCount" class="muted">—</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Time</th><th>What happened</th><th>Status</th><th>Email</th></tr></thead><tbody id="timeline"><tr><td colspan="4">Waiting for alerts…</td></tr></tbody></table></div>
+    </section>
   </main>
 </body>
 </html>
